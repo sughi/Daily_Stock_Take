@@ -1,0 +1,80 @@
+<div class="page" id="page-unregistered">
+  <div class="page-title">Part Tidak Terdaftar</div>
+  <div class="page-subtitle">Review laporan part yang tidak ditemukan operator di Master Data</div>
+
+  <div id="unregLockedState" class="card-box" style="text-align:center; padding:40px 20px;">
+    <span class="material-icons" style="font-size:44px; color:var(--text-muted);">lock</span>
+    <div style="font-weight:600; margin:10px 0 4px;">Area Admin Terkunci</div>
+    <div style="font-size:13px; color:var(--text-muted); margin-bottom:16px;">Login sebagai admin untuk review laporan</div>
+    <button class="btn-app btn-app-primary" onclick="openModal('adminLoginModal')">
+      <span class="material-icons">login</span> Login Admin
+    </button>
+  </div>
+
+  <div id="unregUnlockedContent" style="display:none;">
+    <div style="display:flex; justify-content:flex-end; margin-bottom:12px;">
+      <button class="btn-app btn-app-light" onclick="downloadUnregisteredReport()">
+        <span class="material-icons">download</span> Download Excel
+      </button>
+    </div>
+
+    <div class="search-type-tabs">
+      <div class="tab active" data-ustatus="Pending Review" onclick="setUnregFilter('Pending Review')">Pending Review</div>
+      <div class="tab" data-ustatus="Added to Master" onclick="setUnregFilter('Added to Master')">Sudah Ditambahkan</div>
+      <div class="tab" data-ustatus="Rejected" onclick="setUnregFilter('Rejected')">Ditolak</div>
+      <div class="tab" data-ustatus="All" onclick="setUnregFilter('All')">Semua</div>
+    </div>
+
+    <div id="unregListContainer"></div>
+    <div class="empty-state" id="unregEmptyState" style="display:none;">
+      <span class="material-icons">inventory_2</span>
+      <div>Tidak ada laporan untuk ditampilkan</div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ MODAL REVIEW ============ -->
+<div class="modal-overlay" id="unregReviewModal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h5>Review Laporan Part</h5>
+      <span class="material-icons modal-close" onclick="closeModal('unregReviewModal')">close</span>
+    </div>
+
+    <div class="card-box" style="margin-bottom:14px; background:var(--bg); border:none;">
+      <div style="font-weight:700; font-size:16px;" id="urPartNo">-</div>
+      <div style="font-size:13.5px; color:var(--text-muted); margin-top:2px;" id="urDescription">-</div>
+      <div style="display:flex; gap:14px; margin-top:8px; font-size:12.5px; color:var(--text-muted); flex-wrap:wrap;">
+        <span>Dilaporkan: <b id="urUser">-</b></span>
+        <span>Warehouse: <b id="urWarehouse">-</b></span>
+        <span>Qty: <b id="urQty">-</b></span>
+        <span>Bin: <b id="urBin">-</b></span>
+        <span>Tanggal: <b id="urDate">-</b></span>
+      </div>
+      <div style="font-size:13px; margin-top:8px;" id="urRemarkWrap">
+        Catatan operator: <span id="urRemark">-</span>
+      </div>
+    </div>
+
+    <div id="urPhotoWrap" style="margin-bottom:14px; display:none;">
+      <label class="form-label-app">Foto</label>
+      <div id="urPhotoGallery" style="display:flex; flex-wrap:wrap; gap:8px;"></div>
+    </div>
+
+    <input type="hidden" id="urId">
+
+    <label class="form-label-app">Status Review *</label>
+    <select class="form-control-app" id="urStatus" style="margin-bottom:12px;">
+      <option value="Added to Master">Sudah Ditambahkan ke Master</option>
+      <option value="Reviewed">Sudah Dicek (Tanpa Perubahan)</option>
+      <option value="Rejected">Ditolak / Salah Ketik</option>
+    </select>
+
+    <label class="form-label-app">Comment</label>
+    <textarea class="form-control-app" id="urComment" rows="2" placeholder="Catatan review (opsional)" style="margin-bottom:16px;"></textarea>
+
+    <button class="btn-app btn-app-primary btn-app-block btn-app-lg" onclick="submitUnregReview()">
+      <span class="material-icons">check_circle</span> Simpan Review
+    </button>
+  </div>
+</div>

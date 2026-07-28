@@ -1,0 +1,1449 @@
+<script>
+  // ============================================================
+  // STATE GLOBAL
+  // ============================================================
+  var appState = {
+    user: null,           // { name, warehouse }
+    isAdmin: false,
+    currentAdminUsername: null,
+    currentAdminName: null,
+    searchType: 'all',
+    searchDebounce: null,
+    selectedPart: null,   // object master part yang lagi dipilih
+    photoBase64: null,
+    verifStatus: 'Pending',
+    reportTab: 'daily',
+    currentDetailFilters: {},
+    warehouseList: [],
+    stMode: 'manual',              // 'manual' | 'random' - mode aktif di halaman Stock Taking
+    activeRandomAssignmentId: null // diisi kalau part yang lagi dihitung berasal dari daftar Random Stock Take
+  };
+
+  // ============================================================
+  // INIT
+  // ============================================================
+  window.addEventListener('DOMContentLoaded', function () {
+    var saved = localStorage.getItem('wct_user');
+    if (saved) {
+      appState.user = JSON.parse(saved);
+      document.getElementById('onboardingModal').classList.remove('show');
+      updateUserChip();
+      afterLoginInit();
+    } else {
+      loadWarehouseOptionsForOnboarding();
+    }
+
+    document.getElementById('reportDateInput').value = localDateStr_(new Date());
+    document.getElementById('dashboardDate').textContent = new Date().toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+  });
+
+  // (Sinkronisasi otomatis ke daftar User Management dihapus - onboarding sekarang pakai nama bebas)
+
+  /** Format Date ke "yyyy-MM-dd" berdasarkan waktu LOKAL browser (bukan UTC),
+   * supaya cocok dengan <input type="date"> dan tidak meleset 1 hari. */
+  function localDateStr_(d) {
+    var y = d.getFullYear();
+    var m = String(d.getMonth() + 1).padStart(2, '0');
+    var day = String(d.getDate()).padStart(2, '0');
+    return y + '-' + m + '-' + day;
+  }
+
+  function afterLoginInit() {
+    navigateTo('dashboard');
+  }
+
+  function updateUserChip() {
+    document.getElementById('userChipName').textContent = appState.user.name + ' (' + appState.user.warehouse + ')';
+  }
+
+  function loadWarehouseOptionsForOnboarding() {
+    showLoading('Memuat...');
+    google.script.run.withSuccessHandler(function (resp) {
+      hideLoading();
+      var select = document.getElementById('onboardWarehouse');
+      var list = (resp && resp.success && resp.data.warehouseList.length) ? resp.data.warehouseList : ['WH-MAIN'];
+      select.innerHTML = list.map(function (w) {
+        return '<option value="' + escapeHtml(w) + '">' + escapeHtml(w) + '</option>';
+      }).join('');
+    }).withFailureHandler(function () { hideLoading(); }).getAppSettings();
+  }
+
+  function saveOnboarding() {
+    var name = document.getElementById('onboardName').value.trim();
+    var warehouse = document.getElementById('onboardWarehouse').value;
+    if (!name) { showToast('Nama wajib diisi', true); return; }
+    appState.user = { name: name, warehouse: warehouse };
+    localStorage.setItem('wct_user', JSON.stringify(appState.user));
+    document.getElementById('onboardingModal').classList.remove('show');
+    updateUserChip();
+    afterLoginInit();
+  }
+
+  // ============================================================
+  // NAVIGASI
+  // ============================================================
+  function navigateTo(pageId) {
+    document.querySelectorAll('.page').forEach(function (p) { p.classList.remove('active'); });
+    document.getElementById('page-' + pageId).classList.add('active');
+
+    document.querySelectorAll('.sidebar .nav-item, .bottom-nav .nav-item').forEach(function (n) {
+      n.classList.toggle('active', n.getAttribute('data-page') === pageId);
+    });
+
+    if (pageId === 'dashboard') loadDashboard();
+    if (pageId === 'stocktake') {
+      document.getElementById('stSubmenu').classList.add('open');
+      document.getElementById('stMenuChevron').style.transform = 'rotate(180deg)';
+      document.querySelectorAll('#stSubmenu .nav-subitem').forEach(function (el) {
+        el.classList.toggle('active', el.getAttribute('data-stsub') === appState.stMode);
+      });
+      if (appState.stMode === 'random') loadRandomStockTakeList();
+    }
+    if (pageId === 'verification') loadVerificationList();
+    if (pageId === 'report') { loadFilterOptions(); loadReportSummary(); }
+    if (pageId === 'history') loadUploadHistory();
+    if (pageId === 'admin') refreshAdminLockState();
+    if (pageId === 'usermgmt') refreshUserMgmtLockState();
+    if (pageId === 'unregistered') refreshUnregLockState();
+  }
+
+  // ============================================================
+  // UTIL UI: toast, loading, modal
+  // ============================================================
+  function showToast(msg, isError) {
+    var t = document.getElementById('toastApp');
+    t.textContent = msg;
+    t.style.background = isError ? '#d93025' : '#202124';
+    t.style.display = 'block';
+    clearTimeout(t._timer);
+    t._timer = setTimeout(function () { t.style.display = 'none'; }, 3000);
+  }
+
+  function showLoading(text) {
+    document.getElementById('loadingText').textContent = text || 'Memproses...';
+    document.getElementById('loadingOverlay').classList.add('show');
+  }
+  function hideLoading() {
+    document.getElementById('loadingOverlay').classList.remove('show');
+  }
+
+  function openModal(id) { document.getElementById(id).classList.add('show'); }
+  function closeModal(id) { document.getElementById(id).classList.remove('show'); }
+
+  /**
+   * Panggil server dengan AUTO-RETRY kalau responsnya null (indikasi gangguan
+   * komunikasi sesaat, bukan error dari kode). Coba ulang sampai 2x sebelum
+   * benar-benar menyerah dan lapor error ke user.
+   * fnName: nama function server (string), args: array argumen, onSuccess/onFinalFail: callback.
+   */
+  function callWithRetry_(fnName, args, onSuccess, onFinalFail, attemptsLeft) {
+    if (attemptsLeft === undefined) attemptsLeft = 2;
+    var runner = google.script.run
+      .withSuccessHandler(function (resp) {
+        if (!resp && attemptsLeft > 0) {
+          // Respons kosong - kemungkinan gangguan sesaat, coba lagi setelah jeda singkat
+          setTimeout(function () { callWithRetry_(fnName, args, onSuccess, onFinalFail, attemptsLeft - 1); }, 500);
+          return;
+        }
+        onSuccess(resp);
+      })
+      .withFailureHandler(function (e) {
+        if (attemptsLeft > 0) {
+          setTimeout(function () { callWithRetry_(fnName, args, onSuccess, onFinalFail, attemptsLeft - 1); }, 500);
+          return;
+        }
+        onFinalFail(e);
+      });
+    runner[fnName].apply(runner, args);
+  }
+
+  // ============================================================
+  // DASHBOARD
+  // ============================================================
+  function loadDashboard() {
+    google.script.run.withSuccessHandler(function (resp) {
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      var d = resp.data;
+      document.getElementById('dbMasterItems').textContent = d.masterItems.toLocaleString('id-ID') + ' items';
+      document.getElementById('dbLastUpload').textContent = d.lastUploadDate;
+      document.getElementById('dbDailyTarget').textContent = d.dailyTarget;
+      document.getElementById('dbTodayCount').textContent = d.todayProgress;
+      document.getElementById('dbProgressFill').style.width = d.progressPercent + '%';
+      document.getElementById('dbWeekProgress').textContent = d.weekProgress;
+      document.getElementById('dbMonthProgress').textContent = d.monthProgress;
+      document.getElementById('dbBalanced').textContent = d.totalBalanced;
+      document.getElementById('dbNeedVerif').textContent = d.needVerification;
+      document.getElementById('dbShort').textContent = d.totalShort;
+      document.getElementById('dbOver').textContent = d.totalOver;
+    }).withFailureHandler(function (e) { showToast('Gagal load dashboard: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).getDashboardData();
+  }
+
+  // ============================================================
+  // STOCK TAKING - SIDEBAR DROPDOWN (Regular Stock Take / Random Stock Take)
+  // ============================================================
+  /** Buka/tutup submenu "Stock Taking" di sidebar tanpa mengganti mode aktif. */
+  function toggleStockTakeMenu() {
+    var sub = document.getElementById('stSubmenu');
+    var chevron = document.getElementById('stMenuChevron');
+    var isOpen = sub.classList.toggle('open');
+    chevron.style.transform = isOpen ? 'rotate(180deg)' : 'rotate(0deg)';
+    navigateTo('stocktake');
+  }
+
+  /** Dipanggil dari klik submenu sidebar "Regular Stock Take" / "Random Stock Take". */
+  function goStockTake(mode) {
+    document.getElementById('stSubmenu').classList.add('open');
+    document.getElementById('stMenuChevron').style.transform = 'rotate(180deg)';
+    navigateTo('stocktake');
+    setStockTakeMode(mode);
+  }
+
+  // ============================================================
+  // STOCK TAKING - MODE (Regular Stock Take vs Random Stock Take)
+  // ============================================================
+  function setStockTakeMode(mode) {
+    appState.stMode = mode;
+    document.querySelectorAll('#page-stocktake .search-type-tabs .tab[data-stmode]').forEach(function (t) {
+      t.classList.toggle('active', t.getAttribute('data-stmode') === mode);
+    });
+    document.querySelectorAll('#stSubmenu .nav-subitem').forEach(function (el) {
+      el.classList.toggle('active', el.getAttribute('data-stsub') === mode);
+    });
+
+    var isManual = mode === 'manual';
+    document.getElementById('stManualSection').style.display = isManual ? 'block' : 'none';
+    document.getElementById('stRandomSection').style.display = isManual ? 'none' : 'block';
+    document.getElementById('stPageTitle').textContent = isManual ? 'Regular Stock Take Dashboard' : 'Random Stock Take';
+    document.getElementById('stPageSubtitle').textContent = isManual
+      ? 'Cari Part Number, Description, atau Bin untuk memulai menghitung (Regular Stock Take)'
+      : 'Cari Part Number, Description, atau Bin untuk mulai menghitung (Random Stock Take)';
+
+    if (mode === 'random') loadRandomStockTakeList();
+  }
+
+  // ============================================================
+  // STOCK TAKING - SEARCH (manual)
+  // ============================================================
+  function setSearchType(type) {
+    appState.searchType = type;
+    document.querySelectorAll('#page-stocktake .search-type-tabs .tab[data-type]').forEach(function (t) {
+      t.classList.toggle('active', t.getAttribute('data-type') === type);
+    });
+    onSearchInput();
+  }
+
+  function onSearchInput() {
+    var query = document.getElementById('stSearchInput').value.trim();
+    clearTimeout(appState.searchDebounce);
+    if (query.length < 2) {
+      document.getElementById('stSearchResults').innerHTML = '';
+      document.getElementById('stEmptyState').style.display = 'block';
+      document.getElementById('stNoResultsReport').style.display = 'none';
+      return;
+    }
+    document.getElementById('stEmptyState').style.display = 'none';
+    appState.searchDebounce = setTimeout(function () {
+      google.script.run.withSuccessHandler(renderSearchResults).withFailureHandler(function (e) {
+        showToast('Gagal mencari: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true);
+      }).searchMasterPart(query, appState.searchType);
+    }, 280);
+  }
+
+  function renderSearchResults(resp) {
+    var container = document.getElementById('stSearchResults');
+    var noResultsBox = document.getElementById('stNoResultsReport');
+    if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+    if (resp.data.length === 0) {
+      container.innerHTML = '';
+      noResultsBox.style.display = 'block';
+      return;
+    }
+    noResultsBox.style.display = 'none';
+    // PENTING: Bin Name juga dikirim ke selectPart, supaya System Qty yang tampil
+    // nanti PASTI qty milik bin yang sedang dipilih ini (bukan bin lain dengan Part No sama).
+    // Bin & Stock On Hand ditebalkan supaya operator langsung terlihat lokasi & qty
+    // sistem tanpa harus buka detail dulu.
+    container.innerHTML = resp.data.map(function (item) {
+      var stockQty = (item['Stock On Hand'] !== undefined && item['Stock On Hand'] !== '') ? item['Stock On Hand'] : 0;
+      return '<div class="result-item" onclick=\'selectPart(' + JSON.stringify(item['Part No']) + ',' + JSON.stringify(item['Bin Name']) + ')\'>' +
+        '<div>' +
+        '<div class="part-no">' + escapeHtml(item['Part No']) + '</div>' +
+        '<div class="part-desc">' + escapeHtml(item['Description']) + '</div>' +
+        '<div class="part-bin">Bin: <b>' + escapeHtml(item['Bin Name']) + '</b> &middot; ' + escapeHtml(item['Warehouse ID']) +
+        ' &middot; Stock System: <b>' + escapeHtml(stockQty) + '</b></div>' +
+        '</div>' +
+        '<span class="material-icons" style="color:var(--primary);">chevron_right</span>' +
+        '</div>';
+    }).join('');
+  }
+
+  function escapeHtml(v) {
+    if (v === null || v === undefined) return '';
+    return String(v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  // ============================================================
+  // STOCK TAKING - RANDOM STOCK TAKE
+  // ============================================================
+  function loadRandomStockTakeList() {
+    google.script.run.withSuccessHandler(function (resp) {
+      var container = document.getElementById('randomStockTakeList');
+      var empty = document.getElementById('randomEmptyState');
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+
+      var pending = resp.data.filter(function (r) { return r['Status'] === 'Pending'; });
+      document.getElementById('randomListCount').textContent = pending.length;
+
+      if (pending.length === 0) {
+        container.innerHTML = '';
+        empty.style.display = 'block';
+        return;
+      }
+      empty.style.display = 'none';
+      container.innerHTML = pending.map(function (item) {
+        return '<div class="result-item" onclick=\'selectPart(' + JSON.stringify(item['Part Number']) + ',' + JSON.stringify(item['Bin']) + ',' + JSON.stringify(item['ID']) + ')\'>' +
+          '<div>' +
+          '<div class="part-no">' + escapeHtml(item['Part Number']) + '</div>' +
+          '<div class="part-desc">' + escapeHtml(item['Description']) + '</div>' +
+          '<div class="part-bin">Bin: ' + escapeHtml(item['Bin']) + ' &middot; ' + escapeHtml(item['Warehouse']) + '</div>' +
+          '</div>' +
+          '<span class="material-icons" style="color:var(--primary);">chevron_right</span>' +
+          '</div>';
+      }).join('');
+    }).withFailureHandler(function (e) { showToast('Gagal load daftar random: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).getRandomAssignments({ scope: 'today', status: 'Pending' });
+  }
+
+  // ============================================================
+  // STOCK TAKING - MODAL INPUT
+  // ============================================================
+  /**
+   * selectPart dipanggil dari 2 tempat: hasil Cari Manual (bin dikirim dari hasil search)
+   * dan daftar Random Stock Take (bin + randomAssignmentId dikirim dari item yang diklik).
+   * PERBAIKAN: bin sekarang selalu dikirim ke getPartDetail supaya System Qty yang
+   * tampil adalah qty BIN YANG BENAR (bukan bin lain dengan Part No yang sama).
+   */
+  function selectPart(partNo, bin, randomAssignmentId) {
+    showLoading('Memuat data part...');
+    google.script.run.withSuccessHandler(function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      appState.selectedPart = resp.data;
+      appState.photoBase64 = null;
+      appState.activeRandomAssignmentId = randomAssignmentId || null;
+
+      // PERBAIKAN: System Qty SELALU dari "Stock On Hand" (sudah per-bin, karena 1 baris
+      // Master Data = 1 kombinasi Part+Bin). "SOH Held at Bin" TIDAK dipakai sebagai qty -
+      // kolom itu ternyata flag Y/N di data Anda, bukan angka (makanya sempat muncul "N").
+      var sysQty = resp.data['Stock On Hand'];
+      appState.selectedPart._systemQtyResolved = sysQty;
+      // Unit Price (kalau ada di Master Data) diambil di sini supaya bisa dikirim balik
+      // ke server saat submitStockTake(), dipakai hitung nilai Rupiah dari variance.
+      appState.selectedPart._unitPriceResolved = resp.data['Unit Price'] || 0;
+
+      document.getElementById('stPartNo').textContent = resp.data['Part No'];
+      document.getElementById('stPartDesc').textContent = resp.data['Description'];
+      document.getElementById('stPartBin').textContent = resp.data['Bin Name'];
+      document.getElementById('stPartWarehouse').textContent = resp.data['Warehouse ID'];
+      document.getElementById('stSystemQty').value = sysQty;
+      document.getElementById('stPhysicalQty').value = '';
+      document.getElementById('stRemark').value = '';
+      document.getElementById('stRecountReasonWrap').style.display = 'none';
+      document.getElementById('stPhotoPreview').style.display = 'none';
+      document.getElementById('stPhotoInput').value = '';
+      document.getElementById('stRandomSourceBadge').style.display = randomAssignmentId ? 'block' : 'none';
+
+      // Cek apakah sudah dihitung hari ini
+      google.script.run.withSuccessHandler(function (checkResp) {
+        var badge = document.getElementById('stAlreadyCountedBadge');
+        if (checkResp.success && checkResp.data.alreadyCounted) {
+          badge.style.display = 'block';
+          badge.innerHTML = '<span class="badge-app badge-warning"><span class="material-icons" style="font-size:14px;">info</span> Sudah dihitung hari ini oleh ' +
+            escapeHtml(checkResp.data.user) + ' pukul ' + checkResp.data.time + ' (Qty: ' + checkResp.data.physicalQty + ')</span>';
+          document.getElementById('stRecountReasonWrap').style.display = 'block';
+        } else {
+          badge.style.display = 'none';
+        }
+      }).checkAlreadyCounted(resp.data['Part No'], appState.user.warehouse);
+
+      openModal('stockTakeModal');
+    }).withFailureHandler(function (e) { hideLoading(); showToast('Gagal: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).getPartDetail(partNo, bin);
+  }
+
+  function onPhotoSelected(event) {
+    var file = event.target.files[0];
+    if (!file) return;
+    // Trik "android/allowCamera" di accept membuka juga opsi "Files" (bukan cuma
+    // Kamera/Galeri) supaya opsi Kamera muncul lagi di Android 14+ - jadi perlu jaga-jaga
+    // kalau operator tidak sengaja pilih file yang bukan gambar.
+    if (file.type && file.type.indexOf('image/') !== 0) {
+      showToast('File yang dipilih bukan gambar. Pilih foto dari Kamera atau Galeri.', true);
+      event.target.value = '';
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function (e) {
+      var img = new Image();
+      img.onload = function () {
+        // Kompres gambar: max width 900px, quality 0.7
+        var canvas = document.createElement('canvas');
+        var maxW = 900;
+        var scale = Math.min(1, maxW / img.width);
+        canvas.width = img.width * scale;
+        canvas.height = img.height * scale;
+        var ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        var compressed = canvas.toDataURL('image/jpeg', 0.7);
+        appState.photoBase64 = compressed;
+        var preview = document.getElementById('stPhotoPreview');
+        preview.src = compressed;
+        preview.style.display = 'block';
+      };
+      img.onerror = function () {
+        showToast('Gagal membaca file sebagai gambar. Coba pilih foto lain.', true);
+        event.target.value = '';
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function submitStockTake() {
+    var physicalQty = document.getElementById('stPhysicalQty').value;
+    if (physicalQty === '') { showToast('Physical Qty wajib diisi', true); return; }
+    if (!appState.selectedPart) { showToast('Part belum dipilih', true); return; }
+
+    var recountWrap = document.getElementById('stRecountReasonWrap');
+    var payload = {
+      user: appState.user.name,
+      partNo: appState.selectedPart['Part No'],
+      description: appState.selectedPart['Description'],
+      warehouse: appState.selectedPart['Warehouse ID'],
+      bin: appState.selectedPart['Bin Name'],
+      systemQty: appState.selectedPart._systemQtyResolved !== undefined ? appState.selectedPart._systemQtyResolved : appState.selectedPart['Stock On Hand'],
+      unitPrice: appState.selectedPart._unitPriceResolved || 0,
+      physicalQty: physicalQty,
+      remark: document.getElementById('stRemark').value,
+      photoBase64: appState.photoBase64,
+      recountReason: recountWrap.style.display !== 'none' ? document.getElementById('stRecountReason').value : '',
+      randomAssignmentId: appState.activeRandomAssignmentId || ''
+    };
+
+    showLoading('Menyimpan...');
+    google.script.run.withSuccessHandler(function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      showToast('Tersimpan! Variance: ' + resp.data.variance);
+      var wasRandom = !!appState.activeRandomAssignmentId;
+      closeModal('stockTakeModal');
+      appState.activeRandomAssignmentId = null;
+      document.getElementById('stSearchInput').value = '';
+      document.getElementById('stSearchInput').focus();
+      document.getElementById('stSearchResults').innerHTML = '';
+      document.getElementById('stEmptyState').style.display = 'block';
+      if (wasRandom || appState.stMode === 'random') loadRandomStockTakeList();
+    }).withFailureHandler(function (e) { hideLoading(); showToast('Gagal simpan: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).saveStockTake(payload);
+  }
+
+  // ============================================================
+  // VERIFICATION
+  // ============================================================
+  function setVerifFilter(status) {
+    appState.verifStatus = status;
+    document.querySelectorAll('#page-verification .search-type-tabs .tab').forEach(function (t) {
+      t.classList.toggle('active', t.getAttribute('data-status') === status);
+    });
+    loadVerificationList();
+  }
+
+  function onVerifSearchInput() {
+    clearTimeout(appState.verifSearchDebounce);
+    appState.verifSearchDebounce = setTimeout(loadVerificationList, 280);
+  }
+
+  function loadVerificationList() {
+    var filters = {
+      status: appState.verifStatus,
+      partNo: document.getElementById('verifSearchPartNo').value.trim(),
+      dateFrom: document.getElementById('verifDateFrom').value,
+      dateTo: document.getElementById('verifDateTo').value
+    };
+    google.script.run.withSuccessHandler(function (resp) {
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      appState.currentVerifRows = resp.data;
+      renderVerificationTable_();
+    }).withFailureHandler(function (e) { showToast('Gagal load: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).getVerificationList(filters);
+  }
+
+  /** Ubah urutan tabel Verification (dipanggil dari dropdown "Urutkan"). Sortir dilakukan
+   *  di client dari data yang sudah dimuat, jadi tidak perlu request ulang ke server. */
+  function setVerifSort(sortKey) {
+    appState.verifSort = sortKey;
+    renderVerificationTable_();
+  }
+
+  /** Parse tanggal format "dd/MM/yyyy" (string dari server) ke timestamp untuk sortir kronologis. */
+  function parseDmyToTimestamp_(dateStr) {
+    if (!dateStr) return 0;
+    var parts = String(dateStr).split('/');
+    if (parts.length !== 3) return 0;
+    return new Date(parts[2], Number(parts[1]) - 1, parts[0]).getTime() || 0;
+  }
+
+  function renderVerificationTable_() {
+    var body = document.getElementById('verifTableBody');
+    var empty = document.getElementById('verifEmptyState');
+    var rows = (appState.currentVerifRows || []).slice();
+
+    if (rows.length === 0) {
+      body.innerHTML = ''; empty.style.display = 'block';
+      return;
+    }
+    empty.style.display = 'none';
+
+    var sortKey = appState.verifSort || 'date_desc';
+    rows.sort(function (a, b) {
+      if (sortKey === 'part_asc') return String(a.partNo).localeCompare(String(b.partNo));
+      if (sortKey === 'part_desc') return String(b.partNo).localeCompare(String(a.partNo));
+      var ta = parseDmyToTimestamp_(a.date), tb = parseDmyToTimestamp_(b.date);
+      return sortKey === 'date_asc' ? ta - tb : tb - ta; // default: date_desc (terbaru dulu)
+    });
+
+    body.innerHTML = rows.map(function (r) {
+      var badgeClass = r.status === 'Verified' ? 'badge-success' : 'badge-warning';
+      var varClass = Number(r.variance) < 0 ? 'color:var(--danger);' : (Number(r.variance) > 0 ? 'color:#a05a00;' : '');
+      return '<tr>' +
+        '<td>' + escapeHtml(r.date) + '</td>' +
+        '<td><b>' + escapeHtml(r.partNo) + '</b></td>' +
+        '<td>' + escapeHtml(r.description) + '</td>' +
+        '<td>' + escapeHtml(r.warehouse) + '</td>' +
+        '<td>' + r.systemQty + '</td>' +
+        '<td>' + r.physicalQty + '</td>' +
+        '<td style="' + varClass + 'font-weight:600;">' + r.variance + '</td>' +
+        '<td><span class="badge-app ' + badgeClass + '">' + r.status + '</span></td>' +
+        '<td><button class="btn-app btn-app-outline" style="padding:6px 12px; font-size:12.5px;" onclick=\'openVerifDetail(' + JSON.stringify(r.transactionId) + ')\'>Verify</button></td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  function openVerifDetail(transactionId) {
+    showLoading('Memuat detail...');
+    callWithRetry_('getVerificationDetail', [transactionId], function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      var v = resp.data.verification, t = resp.data.transaction, m = resp.data.master;
+
+      document.getElementById('vTransactionId').value = t['TransactionID'];
+      document.getElementById('vPartNo').textContent = t['Part Number'];
+      document.getElementById('vPartDesc').textContent = t['Description'];
+      document.getElementById('vWarehouse').textContent = t['Warehouse'];
+      document.getElementById('vBin').textContent = t['Bin'];
+      document.getElementById('vSystemQty').textContent = v['System Qty'];
+      document.getElementById('vPhysicalQty').textContent = v['Physical Qty'];
+      document.getElementById('vVariance').textContent = v['Variance'];
+      document.getElementById('vVerifiedQty').value = (v['Verified Qty'] !== '' && v['Verified Qty'] !== undefined && v['Verified Qty'] !== null) ? v['Verified Qty'] : v['Physical Qty'];
+
+      var photoWrap = document.getElementById('vPhotoWrap');
+      if (t['Photo URL']) {
+        photoWrap.style.display = 'block';
+        document.getElementById('vPhoto').src = t['Photo URL'];
+      } else {
+        photoWrap.style.display = 'none';
+      }
+
+      var moreFields = ['ABC Class', 'Manufacturer', 'Classification', 'Stock Type', 'Warehouse ID', 'Latitude', 'ROP',
+        'Reorder Qty', 'Safety Stock', 'Available', 'Stock On Hand', 'SOH Held at Bin', 'Primary Bin Location',
+        'Last Receipt', 'Last Issued', 'Last Supplier', 'Activation Date', 'Location'];
+      var moreTableBody = document.querySelector('#vMoreTable tbody');
+      moreTableBody.innerHTML = moreFields.map(function (f) {
+        return '<tr><td style="font-weight:600; width:45%;">' + f + '</td><td>' + escapeHtml(m[f]) + '</td></tr>';
+      }).join('');
+      document.getElementById('vMoreDetail').style.display = 'none';
+      document.getElementById('vMoreLabel').textContent = 'MORE - Detail Master Data';
+
+      document.getElementById('vJustification').value = v['Justification'] || '';
+      document.getElementById('vComment').value = v['Comment'] || '';
+      document.getElementById('vVerifiedCheckbox').checked = v['Status'] === 'Verified';
+
+      openModal('verifModal');
+    }, function (e) { hideLoading(); showToast('Gagal setelah beberapa percobaan: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); });
+  }
+
+  function toggleMoreDetail() {
+    var el = document.getElementById('vMoreDetail');
+    var show = el.style.display === 'none';
+    el.style.display = show ? 'block' : 'none';
+    document.getElementById('vMoreLabel').textContent = show ? 'Sembunyikan Detail Master Data' : 'MORE - Detail Master Data';
+  }
+
+  function submitVerification() {
+    var justification = document.getElementById('vJustification').value;
+    var verifiedQty = document.getElementById('vVerifiedQty').value;
+    if (verifiedQty === '') { showToast('Qty Verifikasi wajib diisi', true); return; }
+    if (!justification) { showToast('Justification wajib dipilih', true); return; }
+    if (!document.getElementById('vVerifiedCheckbox').checked) { showToast('Centang konfirmasi verifikasi terlebih dahulu', true); return; }
+
+    var payload = {
+      transactionId: document.getElementById('vTransactionId').value,
+      verifiedQty: verifiedQty,
+      justification: justification,
+      comment: document.getElementById('vComment').value,
+      verifiedBy: appState.user.name
+    };
+
+    showLoading('Menyimpan verifikasi...');
+    google.script.run.withSuccessHandler(function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      showToast('Verifikasi tersimpan');
+      closeModal('verifModal');
+      loadVerificationList();
+    }).withFailureHandler(function (e) { hideLoading(); showToast('Gagal: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).verifyItem(payload);
+  }
+
+  // ============================================================
+  // REPORT
+  // ============================================================
+  function setReportTab(tab) {
+    appState.reportTab = tab;
+    document.querySelectorAll('#page-report .search-type-tabs .tab').forEach(function (t) {
+      t.classList.toggle('active', t.getAttribute('data-tab') === tab);
+    });
+    document.getElementById('reportSummarySection').style.display = tab === 'detail' ? 'none' : 'block';
+    document.getElementById('reportDetailSection').style.display = tab === 'detail' ? 'block' : 'none';
+    document.getElementById('repAccuracyWrap').style.display = (tab === 'weekly' || tab === 'monthly') ? 'block' : 'none';
+
+    if (tab === 'detail') loadDetailReport();
+    else loadReportSummary();
+  }
+
+  function loadReportSummary() {
+    var dateVal = document.getElementById('reportDateInput').value; // yyyy-mm-dd
+    var fmtRp = function (n) { return 'Rp ' + Math.round(n || 0).toLocaleString('id-ID'); };
+    var handler = function (resp) {
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      var d = resp.data;
+      document.getElementById('repItemsCounted').textContent = d.itemsCounted;
+      document.getElementById('repBalanced').textContent = d.balanced;
+      document.getElementById('repShort').textContent = d.short;
+      document.getElementById('repOver').textContent = d.over;
+      document.getElementById('repPctBalanced').textContent = (d.pctQtyBalanced || 0) + '% dari total';
+      document.getElementById('repPctShort').textContent = (d.pctQtyShort || 0) + '% dari total';
+      document.getElementById('repPctOver').textContent = (d.pctQtyOver || 0) + '% dari total';
+      document.getElementById('repProgressPercent').textContent = d.progressPercent + '%';
+      document.getElementById('repProgressFill').style.width = d.progressPercent + '%';
+      if (d.accuracy !== undefined) document.getElementById('repAccuracy').textContent = d.accuracy + '%';
+
+      document.getElementById('repValBalanced').textContent = fmtRp(d.valueBalanced);
+      document.getElementById('repValShort').textContent = fmtRp(d.valueShort);
+      document.getElementById('repValOver').textContent = fmtRp(d.valueOver);
+      document.getElementById('repPctValBalanced').textContent = (d.pctValueBalanced || 0) + '% dari total nilai';
+      document.getElementById('repPctValShort').textContent = (d.pctValueShort || 0) + '% dari total nilai';
+      document.getElementById('repPctValOver').textContent = (d.pctValueOver || 0) + '% dari total nilai';
+    };
+
+    if (appState.reportTab === 'daily') {
+      var ddmmyyyy = dateVal ? dateVal.split('-').reverse().join('/') : '';
+      google.script.run.withSuccessHandler(handler).withFailureHandler(function (e) { showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).getDailyReport(ddmmyyyy);
+    } else if (appState.reportTab === 'weekly') {
+      google.script.run.withSuccessHandler(handler).withFailureHandler(function (e) { showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).getWeeklyReport(null);
+    } else if (appState.reportTab === 'monthly') {
+      google.script.run.withSuccessHandler(handler).withFailureHandler(function (e) { showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).getMonthlyReport(null);
+    }
+  }
+
+  function loadFilterOptions() {
+    google.script.run.withSuccessHandler(function (resp) {
+      if (!resp || !resp.success) return;
+      var sel = document.getElementById('detailFilterUser');
+      sel.innerHTML = '<option value="">Semua User</option>' + resp.data.map(function (u) { return '<option>' + escapeHtml(u) + '</option>'; }).join('');
+    }).getDistinctUsers();
+
+    google.script.run.withSuccessHandler(function (resp) {
+      if (!resp || !resp.success) return;
+      var sel = document.getElementById('detailFilterWarehouse');
+      sel.innerHTML = '<option value="">Semua Warehouse</option>' + resp.data.warehouseList.map(function (w) { return '<option>' + escapeHtml(w) + '</option>'; }).join('');
+    }).getAppSettings();
+  }
+
+  function loadDetailReport() {
+    var filters = {
+      dateFrom: document.getElementById('detailFilterDateFrom').value,
+      dateTo: document.getElementById('detailFilterDateTo').value,
+      partNo: document.getElementById('detailFilterPartNo').value,
+      warehouse: document.getElementById('detailFilterWarehouse').value,
+      user: document.getElementById('detailFilterUser').value,
+      verificationStatus: document.getElementById('detailFilterStatus').value
+    };
+    appState.currentDetailFilters = filters;
+
+    callWithRetry_('getDetailReport', [filters], function (resp) {
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      var body = document.getElementById('detailReportBody');
+      appState.currentDetailRows = resp.data; // dipakai openDetailView() cari TransactionID by index
+
+      renderDetailSummaryCards_(resp.data);
+
+      if (resp.data.length === 0) {
+        body.innerHTML = '<tr><td colspan="13" style="text-align:center; color:var(--text-muted); padding:20px;">Tidak ada data untuk filter ini</td></tr>';
+        return;
+      }
+      body.innerHTML = resp.data.map(function (r) {
+        var variance = Number(r['Variance']) || 0;
+        var statusVar = variance < 0 ? 'Short' : (variance > 0 ? 'Over' : 'Balanced');
+        var statusVarBadge = variance < 0 ? 'badge-danger' : (variance > 0 ? 'badge-warning' : 'badge-success');
+        var varClass = variance < 0 ? 'color:var(--danger);' : (variance > 0 ? 'color:#a05a00;' : '');
+        var varVerifyText = (r['Var Verify'] === null || r['Var Verify'] === undefined) ? '-' : r['Var Verify'];
+
+        var statusVerif = r['Status Verifikasi'] || 'Need Verification';
+        var statusVerifBadge = statusVerif === 'Verified' ? 'badge-success' : (statusVerif === 'Balanced' ? 'badge-muted' : 'badge-warning');
+        var nilaiRp = 'Rp ' + Math.round(Math.abs(Number(r['Variance Value']) || 0)).toLocaleString('id-ID');
+
+        return '<tr><td>' + escapeHtml(r['Date']) + '</td><td><b>' + escapeHtml(r['Part Number']) + '</b></td>' +
+          '<td>' + escapeHtml(r['Description']) + '</td><td>' + escapeHtml(r['Warehouse']) + '</td>' +
+          '<td><b>' + escapeHtml(r['Bin']) + '</b></td><td>' + r['System Qty'] + '</td><td>' + r['Physical Qty'] + '</td>' +
+          '<td style="' + varClass + 'font-weight:600;">' + r['Variance'] + '</td>' +
+          '<td style="' + varClass + '">' + nilaiRp + '</td>' +
+          '<td>' + varVerifyText + '</td>' +
+          '<td><span class="badge-app ' + statusVarBadge + '">' + statusVar + '</span></td>' +
+          '<td><span class="badge-app ' + statusVerifBadge + '">' + escapeHtml(statusVerif) + '</span> ' +
+          '<button class="btn-app btn-app-light" style="padding:4px 10px; font-size:11.5px; margin-left:4px;" onclick=\'openDetailView(' + JSON.stringify(r['TransactionID']) + ')\'>view</button></td>' +
+          '<td>' + escapeHtml(r['User']) + '</td></tr>';
+      }).join('');
+    }, function (e) { showToast('Gagal setelah beberapa percobaan: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); });
+  }
+
+  /** Ringkasan qty (%) & nilai Rupiah (%) dari baris Detail Report yang sedang tampil (hasil filter). */
+  function renderDetailSummaryCards_(rows) {
+    var fmtRp = function (n) { return 'Rp ' + Math.round(n || 0).toLocaleString('id-ID'); };
+    var total = rows.length;
+    var balanced = 0, short = 0, over = 0, valBalanced = 0, valShort = 0, valOver = 0;
+    rows.forEach(function (r) {
+      var v = Number(r['Variance']) || 0;
+      var val = Math.abs(Number(r['Variance Value']) || 0);
+      if (v < 0) { short++; valShort += val; }
+      else if (v > 0) { over++; valOver += val; }
+      else { balanced++; valBalanced += val; }
+    });
+    var valTotal = valBalanced + valShort + valOver;
+    var pct = function (part, tot) { return tot > 0 ? Math.round((part / tot) * 1000) / 10 : 0; };
+
+    document.getElementById('detSumBalanced').textContent = balanced + ' (' + pct(balanced, total) + '%)';
+    document.getElementById('detSumShort').textContent = short + ' (' + pct(short, total) + '%)';
+    document.getElementById('detSumOver').textContent = over + ' (' + pct(over, total) + '%)';
+    document.getElementById('detSumValBalanced').textContent = fmtRp(valBalanced) + ' (' + pct(valBalanced, valTotal) + '%)';
+    document.getElementById('detSumValShort').textContent = fmtRp(valShort) + ' (' + pct(valShort, valTotal) + '%)';
+    document.getElementById('detSumValOver').textContent = fmtRp(valOver) + ' (' + pct(valOver, valTotal) + '%)';
+  }
+
+  /** Modal "Detail Inventory Check" - dibuka dari tombol "view" di kolom Status Verifikasi. */
+  function openDetailView(transactionId) {
+    showLoading('Memuat detail...');
+    callWithRetry_('getDetailReportItemView', [transactionId], function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      var d = resp.data;
+      document.getElementById('dvDate').textContent = d.date || '-';
+      document.getElementById('dvStockCode').textContent = d.stockCode || '-';
+      document.getElementById('dvPartNo').textContent = d.partNumber || '-';
+      document.getElementById('dvDesc').textContent = d.description || '-';
+      document.getElementById('dvBin').textContent = d.bin || '-';
+
+      var photoWrap = document.getElementById('dvPhotoWrap');
+      var noPhoto = document.getElementById('dvNoPhoto');
+      if (d.photoUrl) {
+        photoWrap.style.display = 'block';
+        noPhoto.style.display = 'none';
+        document.getElementById('dvPhoto').src = d.photoUrl;
+      } else {
+        photoWrap.style.display = 'none';
+        noPhoto.style.display = 'block';
+      }
+      openModal('detailViewModal');
+    }, function (e) { hideLoading(); showToast('Gagal setelah beberapa percobaan: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); });
+  }
+
+  function exportCurrentReport() {
+    showLoading('Menyiapkan file Excel...');
+    var reportType = appState.reportTab;
+    var filters = reportType === 'detail' ? appState.currentDetailFilters : { value: getCurrentReportLabel() };
+
+    google.script.run.withSuccessHandler(function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      downloadBase64File(resp.data.base64, resp.data.fileName);
+    }).withFailureHandler(function (e) { hideLoading(); showToast('Gagal export: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).exportReportExcel(reportType, filters);
+  }
+
+  function getCurrentReportLabel() {
+    if (appState.reportTab === 'daily') {
+      var v = document.getElementById('reportDateInput').value;
+      return v ? v.split('-').reverse().join('/') : '';
+    }
+    return ''; // weekly/monthly pakai default minggu/bulan berjalan (server-side)
+  }
+
+  function downloadBase64File(base64, fileName) {
+    var link = document.createElement('a');
+    link.href = 'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,' + base64;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+
+  // ============================================================
+  // ADMIN - LOGIN / LOGOUT (multi-akun)
+  // ============================================================
+  function refreshAdminLockState() {
+    document.getElementById('adminLockedState').style.display = appState.isAdmin ? 'none' : 'block';
+    document.getElementById('adminUnlockedContent').style.display = appState.isAdmin ? 'block' : 'none';
+    if (appState.isAdmin) {
+      document.getElementById('adminUnlockedName').textContent = appState.currentAdminName || appState.currentAdminUsername || '-';
+      loadSettingsIntoForm();
+      populateRandomGenWarehouseOptions();
+      loadRandomAdminList();
+      loadAdminAccounts();
+    }
+  }
+
+  function submitAdminLogin() {
+    var username = document.getElementById('adminUsernameInput').value.trim();
+    var pwd = document.getElementById('adminPasswordInput').value;
+    if (!username || !pwd) { showToast('Username & password wajib diisi', true); return; }
+
+    showLoading('Memeriksa login...');
+    callWithRetry_('adminLogin', [username, pwd], function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      appState.isAdmin = true;
+      appState.currentAdminUsername = resp.data.username;
+      appState.currentAdminName = resp.data.name;
+
+      document.getElementById('adminUsernameInput').value = '';
+      document.getElementById('adminPasswordInput').value = '';
+      document.getElementById('adminChip').style.display = 'flex';
+      document.getElementById('adminChipName').textContent = resp.data.name;
+
+      closeModal('adminLoginModal');
+      showToast('Login admin berhasil, halo ' + resp.data.name);
+      refreshAdminLockState();
+    }, function (e) { hideLoading(); showToast('Gagal setelah beberapa percobaan: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); });
+  }
+
+  function adminLogoutConfirm() {
+    if (!confirm('Logout dari sesi Admin?')) return;
+    adminLogout();
+  }
+
+  function adminLogout() {
+    appState.isAdmin = false;
+    appState.currentAdminUsername = null;
+    appState.currentAdminName = null;
+    document.getElementById('adminChip').style.display = 'none';
+    showToast('Berhasil logout admin');
+
+    // Refresh tampilan semua halaman yang punya area terkunci admin, kalau lagi kebuka
+    refreshAdminLockState();
+    refreshUserMgmtLockState();
+    refreshUnregLockState();
+    navigateTo('dashboard');
+  }
+
+  function loadSettingsIntoForm() {
+    google.script.run.withSuccessHandler(function (resp) {
+      if (!resp || !resp.success) return;
+      document.getElementById('settingDailyTarget').value = resp.data.dailyTarget;
+      document.getElementById('settingWarehouseList').value = resp.data.warehouseList.join(', ');
+      appState.warehouseList = resp.data.warehouseList;
+    }).getAppSettings();
+  }
+
+  function saveSettings() {
+    var payload = {
+      dailyTarget: document.getElementById('settingDailyTarget').value,
+      warehouseList: document.getElementById('settingWarehouseList').value
+    };
+    showLoading('Menyimpan setting...');
+    google.script.run.withSuccessHandler(function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      showToast('Setting tersimpan');
+    }).withFailureHandler(function (e) { hideLoading(); showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).saveAppSettings(payload);
+  }
+
+  function submitChangePassword() {
+    var oldPwd = document.getElementById('oldAdminPassword').value;
+    var newPwd = document.getElementById('newAdminPassword').value;
+    if (!appState.currentAdminUsername) { showToast('Sesi admin tidak valid, silakan login ulang', true); return; }
+    showLoading('Mengganti password...');
+    google.script.run.withSuccessHandler(function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      showToast('Password berhasil diganti');
+      document.getElementById('oldAdminPassword').value = '';
+      document.getElementById('newAdminPassword').value = '';
+    }).withFailureHandler(function (e) { hideLoading(); showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).changeAdminPassword(appState.currentAdminUsername, oldPwd, newPwd);
+  }
+
+  // ============================================================
+  // ADMIN - RANDOM STOCK TAKE (generate & kelola daftar)
+  // ============================================================
+  function populateRandomGenWarehouseOptions() {
+    var list = appState.warehouseList && appState.warehouseList.length ? appState.warehouseList : [];
+    var sel = document.getElementById('randomGenWarehouse');
+    sel.innerHTML = '<option value="">Semua Warehouse</option>' + list.map(function (w) {
+      return '<option value="' + escapeHtml(w) + '">' + escapeHtml(w) + '</option>';
+    }).join('');
+  }
+
+  function generateRandomList() {
+    var warehouse = document.getElementById('randomGenWarehouse').value;
+    var count = document.getElementById('randomGenCount').value;
+    if (!count || Number(count) <= 0) { showToast('Jumlah part wajib diisi (lebih dari 0)', true); return; }
+
+    var payload = { warehouse: warehouse, count: count, createdBy: appState.currentAdminName || appState.currentAdminUsername || 'admin' };
+    showLoading('Membuat daftar random...');
+    google.script.run.withSuccessHandler(function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      showToast('Berhasil generate ' + resp.data.generated + ' part untuk hari ini');
+      document.getElementById('randomGenCount').value = '';
+      loadRandomAdminList();
+    }).withFailureHandler(function (e) { hideLoading(); showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).generateRandomAssignments(payload);
+  }
+
+  function loadRandomAdminList() {
+    google.script.run.withSuccessHandler(function (resp) {
+      var body = document.getElementById('randomAdminListBody');
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      document.getElementById('randomTodayCount').textContent = resp.data.length;
+      if (resp.data.length === 0) {
+        body.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:16px;">Belum ada daftar random hari ini</td></tr>';
+        return;
+      }
+      body.innerHTML = resp.data.map(function (r) {
+        var badgeClass = r['Status'] === 'Done' ? 'badge-success' : (r['Status'] === 'Expired' ? 'badge-muted' : 'badge-warning');
+        return '<tr>' +
+          '<td><b>' + escapeHtml(r['Part Number']) + '</b></td>' +
+          '<td>' + escapeHtml(r['Description']) + '</td>' +
+          '<td>' + escapeHtml(r['Warehouse']) + '</td>' +
+          '<td>' + escapeHtml(r['Bin']) + '</td>' +
+          '<td>' + r['System Qty'] + '</td>' +
+          '<td><span class="badge-app ' + badgeClass + '">' + escapeHtml(r['Status']) + '</span></td>' +
+          '</tr>';
+      }).join('');
+    }).withFailureHandler(function (e) { showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).getRandomAssignments({ scope: 'today', status: 'All' });
+  }
+
+  function clearRandomList() {
+    if (!confirm('Hapus SELURUH daftar Random Stock Take untuk HARI INI? Tindakan ini tidak bisa dibatalkan.')) return;
+    showLoading('Menghapus daftar...');
+    google.script.run.withSuccessHandler(function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      showToast(resp.data.deleted + ' item dihapus');
+      loadRandomAdminList();
+    }).withFailureHandler(function (e) { hideLoading(); showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).clearTodayRandomAssignments(appState.currentAdminName || appState.currentAdminUsername || 'admin');
+  }
+
+  // ============================================================
+  // ADMIN - KELOLA ADMIN (multi-akun)
+  // ============================================================
+  function loadAdminAccounts() {
+    google.script.run.withSuccessHandler(function (resp) {
+      var body = document.getElementById('adminAccountsTableBody');
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      if (resp.data.length === 0) {
+        body.innerHTML = '<tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:16px;">Belum ada akun admin</td></tr>';
+        return;
+      }
+      body.innerHTML = resp.data.map(function (a) {
+        var badgeClass = a.status === 'Active' ? 'badge-success' : 'badge-muted';
+        return '<tr>' +
+          '<td><b>' + escapeHtml(a.username) + '</b></td>' +
+          '<td>' + escapeHtml(a.name) + '</td>' +
+          '<td><span class="badge-app ' + badgeClass + '">' + escapeHtml(a.status) + '</span></td>' +
+          '<td><button class="btn-app btn-app-outline" style="padding:6px 10px; font-size:12px;" onclick=\'openEditAdminModal(' + JSON.stringify(a) + ')\'><span class="material-icons" style="font-size:15px;">edit</span></button></td>' +
+          '</tr>';
+      }).join('');
+    }).withFailureHandler(function (e) { showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).getAdminAccounts();
+  }
+
+  function openAddAdminModal() {
+    document.getElementById('adminAccountFormTitle').textContent = 'Tambah Admin';
+    document.getElementById('aaAdminId').value = '';
+    document.getElementById('aaUsername').value = '';
+    document.getElementById('aaUsername').disabled = false;
+    document.getElementById('aaName').value = '';
+    document.getElementById('aaPassword').value = '';
+    document.getElementById('aaPasswordLabel').textContent = 'Password';
+    document.getElementById('aaPasswordHint').style.display = 'none';
+    document.getElementById('aaStatusWrap').style.display = 'none';
+    openModal('adminAccountFormModal');
+  }
+
+  function openEditAdminModal(admin) {
+    document.getElementById('adminAccountFormTitle').textContent = 'Edit Admin';
+    document.getElementById('aaAdminId').value = admin.adminId;
+    document.getElementById('aaUsername').value = admin.username;
+    document.getElementById('aaUsername').disabled = true; // username tidak bisa diubah setelah dibuat
+    document.getElementById('aaName').value = admin.name;
+    document.getElementById('aaPassword').value = '';
+    document.getElementById('aaPasswordLabel').textContent = 'Reset Password (opsional)';
+    document.getElementById('aaPasswordHint').style.display = 'block';
+    document.getElementById('aaStatusWrap').style.display = 'block';
+    document.getElementById('aaStatus').value = admin.status || 'Active';
+    openModal('adminAccountFormModal');
+  }
+
+  function submitAdminAccountForm() {
+    var adminId = document.getElementById('aaAdminId').value;
+    var username = document.getElementById('aaUsername').value.trim();
+    var name = document.getElementById('aaName').value.trim();
+    var password = document.getElementById('aaPassword').value;
+
+    if (!username) { showToast('Username wajib diisi', true); return; }
+
+    showLoading('Menyimpan akun admin...');
+    if (adminId) {
+      var payload = {
+        adminId: adminId,
+        name: name,
+        status: document.getElementById('aaStatus').value,
+        newPassword: password,
+        editorUser: appState.currentAdminName || appState.currentAdminUsername || 'admin'
+      };
+      google.script.run.withSuccessHandler(function (resp) {
+        hideLoading();
+        if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+        showToast('Akun admin berhasil diupdate');
+        closeModal('adminAccountFormModal');
+        loadAdminAccounts();
+      }).withFailureHandler(function (e) { hideLoading(); showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).updateAdminAccount(payload);
+    } else {
+      if (!password || password.length < 4) { hideLoading(); showToast('Password minimal 4 karakter', true); return; }
+      var addPayload = {
+        username: username,
+        password: password,
+        name: name || username,
+        creatorUser: appState.currentAdminName || appState.currentAdminUsername || 'admin'
+      };
+      google.script.run.withSuccessHandler(function (resp) {
+        hideLoading();
+        if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+        showToast('Akun admin berhasil ditambahkan');
+        closeModal('adminAccountFormModal');
+        loadAdminAccounts();
+      }).withFailureHandler(function (e) { hideLoading(); showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).addAdminAccount(addPayload);
+    }
+  }
+
+  // ---- Upload Master ----
+  var pendingUploadFileName = null;
+
+  function onMasterFileSelected(event) {
+    var file = event.target.files[0];
+    if (!file) return;
+    pendingUploadFileName = file.name;
+    document.getElementById('uploadFileLabel').textContent = file.name;
+
+    var reader = new FileReader();
+    reader.onload = function (e) {
+      showLoading('Memproses & memvalidasi file (bisa 30-60 detik untuk 13.000 baris)...');
+      google.script.run.withSuccessHandler(function (resp) {
+        hideLoading();
+        if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+        document.getElementById('uploadSummaryBox').style.display = 'block';
+        document.getElementById('upTotalRows').textContent = resp.data.totalRows;
+        document.getElementById('upDuplicates').textContent = resp.data.duplicates;
+        document.getElementById('upReadyImport').textContent = resp.data.readyToImport;
+        document.getElementById('upBlankPart').textContent = resp.data.blankPart;
+        document.getElementById('upBlankBin').textContent = resp.data.blankBin;
+
+        var importBtn = document.getElementById('confirmImportBtn');
+        if (resp.data.readyToImport === 0) {
+          importBtn.disabled = true;
+          importBtn.style.opacity = '0.5';
+          showToast('Ready to Import = 0. File tidak diimport untuk mencegah Master Data terhapus kosong.', true);
+        } else {
+          importBtn.disabled = false;
+          importBtn.style.opacity = '1';
+        }
+      }).withFailureHandler(function (err) { hideLoading(); showToast('Gagal upload: ' + err.message, true); })
+        .uploadPreview({ base64Data: e.target.result, fileName: file.name, user: appState.user.name });
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function confirmMasterImport() {
+    showLoading('Mengimport data master...');
+    google.script.run.withSuccessHandler(function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      showToast('Import sukses: ' + resp.data.totalImported + ' item');
+      document.getElementById('uploadSummaryBox').style.display = 'none';
+      document.getElementById('uploadFileLabel').textContent = 'Klik untuk pilih file Excel (.xlsx)';
+      document.getElementById('masterFileInput').value = '';
+    }).withFailureHandler(function (e) { hideLoading(); showToast('Gagal import: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); })
+      .confirmImport({ user: appState.user.name, fileName: pendingUploadFileName });
+  }
+
+  // ============================================================
+  // HISTORY
+  // ============================================================
+  function setHistoryTab(tab) {
+    document.querySelectorAll('#page-history .search-type-tabs .tab').forEach(function (t) {
+      t.classList.toggle('active', t.getAttribute('data-htab') === tab);
+    });
+    document.getElementById('uploadHistorySection').style.display = tab === 'upload' ? 'block' : 'none';
+    document.getElementById('auditLogSection').style.display = tab === 'audit' ? 'block' : 'none';
+    if (tab === 'upload') loadUploadHistory();
+    else loadAuditLog();
+  }
+
+  function loadUploadHistory() {
+    callWithRetry_('getUploadHistory', [], function (resp) {
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      document.getElementById('uploadHistoryBody').innerHTML = resp.data.map(function (r) {
+        return '<tr><td>' + escapeHtml(r['Upload Date']) + '</td><td>' + escapeHtml(r['File Name']) + '</td>' +
+          '<td>' + r['Total Items'] + '</td><td>' + escapeHtml(r['Uploaded By']) + '</td>' +
+          '<td><span class="badge-app badge-success">' + escapeHtml(r['Import Status']) + '</span></td></tr>';
+      }).join('');
+    }, function (e) { showToast('Gagal load upload history setelah beberapa percobaan: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); });
+  }
+
+  function loadAuditLog() {
+    callWithRetry_('getAuditLog', [{}], function (resp) {
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      if (resp.data.length === 0) {
+        document.getElementById('auditLogBody').innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:20px;">Belum ada aktivitas tercatat</td></tr>';
+        return;
+      }
+      document.getElementById('auditLogBody').innerHTML = resp.data.map(function (r) {
+        return '<tr><td>' + escapeHtml(r['Date']) + '</td><td>' + escapeHtml(r['Time']) + '</td>' +
+          '<td>' + escapeHtml(r['User']) + '</td><td>' + escapeHtml(r['Action']) + '</td><td>' + escapeHtml(r['Detail']) + '</td></tr>';
+      }).join('');
+    }, function (e) { showToast('Gagal load audit log setelah beberapa percobaan: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); });
+  }
+
+  // ============================================================
+  // USER MANAGEMENT
+  // ============================================================
+  function refreshUserMgmtLockState() {
+    document.getElementById('umLockedState').style.display = appState.isAdmin ? 'none' : 'block';
+    document.getElementById('umUnlockedContent').style.display = appState.isAdmin ? 'block' : 'none';
+    if (appState.isAdmin) {
+      google.script.run.withSuccessHandler(function (resp) {
+        if (resp.success) appState.warehouseList = resp.data.warehouseList;
+      }).getAppSettings();
+      loadUserList();
+    }
+  }
+
+  function loadUserList() {
+    google.script.run.withSuccessHandler(function (resp) {
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      var body = document.getElementById('userMgmtTableBody');
+      var empty = document.getElementById('userMgmtEmptyState');
+      if (resp.data.length === 0) {
+        body.innerHTML = ''; empty.style.display = 'block';
+        return;
+      }
+      empty.style.display = 'none';
+      body.innerHTML = resp.data.map(function (u) {
+        var badgeClass = u['Status'] === 'Active' ? 'badge-success' : 'badge-muted';
+        return '<tr>' +
+          '<td><b>' + escapeHtml(u['Name']) + '</b></td>' +
+          '<td>' + escapeHtml(u['Warehouse']) + '</td>' +
+          '<td>' + escapeHtml(u['Role']) + '</td>' +
+          '<td><span class="badge-app ' + badgeClass + '">' + escapeHtml(u['Status']) + '</span></td>' +
+          '<td style="white-space:nowrap;">' +
+          '<button class="btn-app btn-app-outline" style="padding:6px 10px; font-size:12px; margin-right:6px;" onclick=\'openEditUserModal(' + JSON.stringify(u) + ')\'><span class="material-icons" style="font-size:15px;">edit</span></button>' +
+          '<button class="btn-app btn-app-light" style="padding:6px 10px; font-size:12px; color:var(--danger);" onclick=\'deleteUserConfirm(' + JSON.stringify(u['UserID']) + ')\'><span class="material-icons" style="font-size:15px;">delete</span></button>' +
+          '</td></tr>';
+      }).join('');
+    }).withFailureHandler(function (e) { showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).getAllUsers();
+  }
+
+  function populateUserFormWarehouseOptions(selectedValue) {
+    var whSelect = document.getElementById('umWarehouse');
+    var list = appState.warehouseList && appState.warehouseList.length ? appState.warehouseList : ['WH-MAIN'];
+    whSelect.innerHTML = list.map(function (w) {
+      return '<option value="' + escapeHtml(w) + '">' + escapeHtml(w) + '</option>';
+    }).join('');
+    if (selectedValue) whSelect.value = selectedValue;
+  }
+
+  function openAddUserModal() {
+    document.getElementById('userFormTitle').textContent = 'Tambah User';
+    document.getElementById('umUserId').value = '';
+    document.getElementById('umName').value = '';
+    document.getElementById('umRole').value = 'Operator';
+    document.getElementById('umStatusWrap').style.display = 'none';
+    populateUserFormWarehouseOptions();
+    openModal('userFormModal');
+  }
+
+  function openEditUserModal(user) {
+    document.getElementById('userFormTitle').textContent = 'Edit User';
+    document.getElementById('umUserId').value = user['UserID'];
+    document.getElementById('umName').value = user['Name'];
+    document.getElementById('umRole').value = user['Role'] || 'Operator';
+    document.getElementById('umStatusWrap').style.display = 'block';
+    document.getElementById('umStatus').value = user['Status'] || 'Active';
+    populateUserFormWarehouseOptions(user['Warehouse']);
+    openModal('userFormModal');
+  }
+
+  function submitUserForm() {
+    var userId = document.getElementById('umUserId').value;
+    var name = document.getElementById('umName').value.trim();
+    if (!name) { showToast('Nama wajib diisi', true); return; }
+
+    var payload = {
+      name: name,
+      warehouse: document.getElementById('umWarehouse').value,
+      role: document.getElementById('umRole').value,
+      adminUser: appState.user ? appState.user.name : 'admin'
+    };
+
+    showLoading('Menyimpan user...');
+    if (userId) {
+      payload.userId = userId;
+      payload.status = document.getElementById('umStatus').value;
+      google.script.run.withSuccessHandler(function (resp) {
+        hideLoading();
+        if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+        showToast('User berhasil diupdate');
+        closeModal('userFormModal');
+        loadUserList();
+      }).withFailureHandler(function (e) { hideLoading(); showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).updateUser(payload);
+    } else {
+      google.script.run.withSuccessHandler(function (resp) {
+        hideLoading();
+        if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+        showToast('User berhasil ditambahkan');
+        closeModal('userFormModal');
+        loadUserList();
+      }).withFailureHandler(function (e) { hideLoading(); showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).addUser(payload);
+    }
+  }
+
+  function deleteUserConfirm(userId) {
+    if (!confirm('Hapus user ini? Tindakan ini tidak bisa dibatalkan.')) return;
+    showLoading('Menghapus user...');
+    google.script.run.withSuccessHandler(function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      showToast('User dihapus');
+      loadUserList();
+    }).withFailureHandler(function (e) { hideLoading(); showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).deleteUser(userId, appState.user ? appState.user.name : 'admin');
+  }
+
+  // ============================================================
+  // LAPOR PART TIDAK TERDAFTAR (dari Stock Taking)
+  // ============================================================
+  var reportPhotosBase64 = []; // array - mendukung lebih dari 1 foto
+
+  function openReportUnregisteredModal() {
+    reportPhotosBase64 = [];
+    document.getElementById('rpPartNo').value = document.getElementById('stSearchInput').value.trim();
+    document.getElementById('rpDescription').value = '';
+    document.getElementById('rpQty').value = '';
+    document.getElementById('rpBin').value = '';
+    document.getElementById('rpRemark').value = '';
+    document.getElementById('rpPhotoPreviewWrap').innerHTML = '';
+    document.getElementById('rpPhotoInput').value = '';
+    openModal('reportPartModal');
+  }
+
+  function renderReportPhotoPreviews_() {
+    var wrap = document.getElementById('rpPhotoPreviewWrap');
+    wrap.innerHTML = reportPhotosBase64.map(function (base64, idx) {
+      return '<div style="position:relative; width:80px; height:80px;">' +
+        '<img src="' + base64 + '" style="width:100%; height:100%; object-fit:cover; border-radius:10px;">' +
+        '<span class="material-icons" style="position:absolute; top:-6px; right:-6px; background:#fff; border-radius:50%; font-size:20px; color:var(--danger); cursor:pointer; box-shadow:var(--shadow);" onclick="removeReportPhoto(' + idx + ')">cancel</span>' +
+        '</div>';
+    }).join('');
+  }
+
+  function removeReportPhoto(idx) {
+    reportPhotosBase64.splice(idx, 1);
+    renderReportPhotoPreviews_();
+  }
+
+  function onReportPhotoSelected(event) {
+    var files = Array.prototype.slice.call(event.target.files || []);
+    if (!files.length) return;
+
+    var pending = files.length;
+    files.forEach(function (file) {
+      // Trik "android/allowCamera" di accept membuka juga opsi "Files" (bukan cuma
+      // Kamera/Galeri) supaya opsi Kamera muncul lagi di Android 14+ - jadi perlu jaga-jaga
+      // kalau operator tidak sengaja pilih file yang bukan gambar.
+      if (file.type && file.type.indexOf('image/') !== 0) {
+        showToast('File "' + file.name + '" bukan gambar, dilewati.', true);
+        pending--;
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function (e) {
+        var img = new Image();
+        img.onload = function () {
+          var canvas = document.createElement('canvas');
+          var maxW = 900;
+          var scale = Math.min(1, maxW / img.width);
+          canvas.width = img.width * scale;
+          canvas.height = img.height * scale;
+          var ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          reportPhotosBase64.push(canvas.toDataURL('image/jpeg', 0.7));
+          renderReportPhotoPreviews_();
+        };
+        img.onerror = function () {
+          showToast('Gagal membaca salah satu file sebagai gambar.', true);
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+    event.target.value = ''; // reset supaya bisa pilih file yang sama lagi kalau perlu
+  }
+
+  function submitReportUnregistered() {
+    var partNo = document.getElementById('rpPartNo').value.trim();
+    if (!partNo) { showToast('Part Number wajib diisi', true); return; }
+    if (!reportPhotosBase64.length) { showToast('Minimal 1 foto wajib dilampirkan', true); return; }
+
+    var payload = {
+      user: appState.user.name,
+      warehouse: appState.user.warehouse,
+      partNo: partNo,
+      description: document.getElementById('rpDescription').value,
+      qty: document.getElementById('rpQty').value,
+      bin: document.getElementById('rpBin').value,
+      remark: document.getElementById('rpRemark').value,
+      photosBase64: reportPhotosBase64
+    };
+
+    showLoading('Mengirim laporan...');
+    google.script.run.withSuccessHandler(function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      showToast('Laporan terkirim, terima kasih!');
+      closeModal('reportPartModal');
+      document.getElementById('stSearchInput').value = '';
+      document.getElementById('stSearchResults').innerHTML = '';
+      document.getElementById('stNoResultsReport').style.display = 'none';
+      document.getElementById('stEmptyState').style.display = 'block';
+    }).withFailureHandler(function (e) { hideLoading(); showToast('Gagal kirim: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).reportUnregisteredPart(payload);
+  }
+
+  // ============================================================
+  // REVIEW PART TIDAK TERDAFTAR (Admin)
+  // ============================================================
+  var appStateUnregStatus = 'Pending Review';
+
+  function refreshUnregLockState() {
+    document.getElementById('unregLockedState').style.display = appState.isAdmin ? 'none' : 'block';
+    document.getElementById('unregUnlockedContent').style.display = appState.isAdmin ? 'block' : 'none';
+    if (appState.isAdmin) loadUnregList();
+  }
+
+  function setUnregFilter(status) {
+    appStateUnregStatus = status;
+    document.querySelectorAll('#page-unregistered .search-type-tabs .tab').forEach(function (t) {
+      t.classList.toggle('active', t.getAttribute('data-ustatus') === status);
+    });
+    loadUnregList();
+  }
+
+  function loadUnregList() {
+    google.script.run.withSuccessHandler(function (resp) {
+      var container = document.getElementById('unregListContainer');
+      var empty = document.getElementById('unregEmptyState');
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      if (resp.data.length === 0) {
+        container.innerHTML = ''; empty.style.display = 'block';
+        return;
+      }
+      empty.style.display = 'none';
+      container.innerHTML = resp.data.map(function (r) {
+        var badgeClass = r['Status'] === 'Pending Review' ? 'badge-warning' : (r['Status'] === 'Rejected' ? 'badge-danger' : 'badge-success');
+        var firstPhoto = (r['photoUrls'] && r['photoUrls'][0]) || r['Photo URL'];
+        var photoCount = (r['photoUrls'] || []).length;
+        var photoThumb = firstPhoto ? '<div style="position:relative; margin-right:12px;"><img src="' + firstPhoto + '" style="width:56px; height:56px; object-fit:cover; border-radius:10px;">' +
+          (photoCount > 1 ? '<span class="badge-app badge-primary" style="position:absolute; bottom:-4px; right:-4px; font-size:10px; padding:2px 6px;">+' + (photoCount - 1) + '</span>' : '') + '</div>'
+          : '<div style="width:56px; height:56px; border-radius:10px; background:var(--bg); margin-right:12px; display:flex; align-items:center; justify-content:center;"><span class="material-icons" style="color:var(--text-muted);">image</span></div>';
+        return '<div class="result-item" style="align-items:flex-start; cursor:default;">' +
+          photoThumb +
+          '<div style="flex:1;">' +
+          '<div class="part-no">' + escapeHtml(r['Part Number']) + '</div>' +
+          '<div class="part-desc">' + escapeHtml(r['Description'] || 'Tanpa deskripsi') + (r['Qty'] ? ' &middot; Qty: <b>' + escapeHtml(r['Qty']) + '</b>' : '') + '</div>' +
+          '<div class="part-bin">' + escapeHtml(r['User']) + ' &middot; ' + escapeHtml(r['Warehouse']) + ' &middot; ' + escapeHtml(r['Date']) + '</div>' +
+          '<span class="badge-app ' + badgeClass + '" style="margin-top:6px;">' + escapeHtml(r['Status']) + '</span>' +
+          '</div>' +
+          '<button class="btn-app btn-app-outline" style="padding:8px 14px; font-size:12.5px;" onclick=\'openUnregReviewModal(' + JSON.stringify(r) + ')\'>Review</button>' +
+          '</div>';
+      }).join('');
+    }).withFailureHandler(function (e) { showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).getUnregisteredParts({ status: appStateUnregStatus });
+  }
+
+  /** Download laporan Part Tidak Terdaftar ke Excel (mengikuti filter status yang sedang aktif). */
+  function downloadUnregisteredReport() {
+    showLoading('Menyiapkan file Excel...');
+    google.script.run.withSuccessHandler(function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Gagal export laporan.', true); return; }
+      downloadBase64File(resp.data.base64, resp.data.fileName);
+    }).withFailureHandler(function (e) { hideLoading(); showToast('Gagal export: ' + (e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).exportUnregisteredReport({ status: appStateUnregStatus });
+  }
+
+  function openUnregReviewModal(r) {
+    document.getElementById('urId').value = r['ID'];
+    document.getElementById('urPartNo').textContent = r['Part Number'];
+    document.getElementById('urDescription').textContent = r['Description'] || '-';
+    document.getElementById('urUser').textContent = r['User'];
+    document.getElementById('urWarehouse').textContent = r['Warehouse'];
+    document.getElementById('urQty').textContent = r['Qty'] || '-';
+    document.getElementById('urBin').textContent = r['Bin'] || '-';
+    document.getElementById('urDate').textContent = r['Date'];
+    document.getElementById('urRemark').textContent = r['Remark'] || '-';
+
+    var photoWrap = document.getElementById('urPhotoWrap');
+    var gallery = document.getElementById('urPhotoGallery');
+    var photos = r['photoUrls'] && r['photoUrls'].length ? r['photoUrls'] : (r['Photo URL'] ? [r['Photo URL']] : []);
+    if (photos.length) {
+      photoWrap.style.display = 'block';
+      gallery.innerHTML = photos.map(function (url) {
+        return '<img src="' + url + '" style="width:110px; height:110px; object-fit:cover; border-radius:12px;" onerror="this.style.display=\'none\';">';
+      }).join('');
+    } else {
+      photoWrap.style.display = 'none';
+      gallery.innerHTML = '';
+    }
+
+    document.getElementById('urStatus').value = (r['Status'] && r['Status'] !== 'Pending Review') ? r['Status'] : 'Added to Master';
+    document.getElementById('urComment').value = r['Review Comment'] || '';
+    openModal('unregReviewModal');
+  }
+
+  function submitUnregReview() {
+    var payload = {
+      id: document.getElementById('urId').value,
+      status: document.getElementById('urStatus').value,
+      comment: document.getElementById('urComment').value,
+      reviewedBy: appState.user ? appState.user.name : 'admin'
+    };
+    showLoading('Menyimpan review...');
+    google.script.run.withSuccessHandler(function (resp) {
+      hideLoading();
+      if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      showToast('Review tersimpan');
+      closeModal('unregReviewModal');
+      loadUnregList();
+    }).withFailureHandler(function (e) { hideLoading(); showToast((e && e.message ? e.message : 'Kesalahan tidak diketahui'), true); }).reviewUnregisteredPart(payload);
+  }
+</script>

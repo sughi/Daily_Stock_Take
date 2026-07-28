@@ -1,0 +1,161 @@
+<div class="page" id="page-report">
+  <div class="page-title">Report</div>
+  <div class="page-subtitle">Dashboard, Daily, Weekly, Monthly &amp; Detail Report</div>
+
+  <div class="search-type-tabs">
+    <div class="tab active" data-tab="daily" onclick="setReportTab('daily')">Daily</div>
+    <div class="tab" data-tab="weekly" onclick="setReportTab('weekly')">Weekly</div>
+    <div class="tab" data-tab="monthly" onclick="setReportTab('monthly')">Monthly</div>
+    <div class="tab" data-tab="detail" onclick="setReportTab('detail')">Detail</div>
+  </div>
+
+  <!-- Daily / Weekly / Monthly summary -->
+  <div id="reportSummarySection">
+    <div class="card-box" style="margin-bottom:14px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <input type="date" class="form-control-app" id="reportDateInput" style="max-width:200px;" onchange="loadReportSummary()">
+      <button class="btn-app btn-app-outline" onclick="loadReportSummary()"><span class="material-icons">refresh</span> Refresh</button>
+      <button class="btn-app btn-app-light" onclick="exportCurrentReport()"><span class="material-icons">download</span> Download Excel</button>
+    </div>
+
+    <div class="grid-4" style="margin-bottom:14px;">
+      <div class="stat-card accent-primary"><span class="stat-label">Items Counted</span><span class="stat-value" id="repItemsCounted">0</span></div>
+      <div class="stat-card accent-success"><span class="stat-label">Balanced</span><span class="stat-value" id="repBalanced">0</span><span style="font-size:11.5px; color:var(--text-muted);" id="repPctBalanced">0%</span></div>
+      <div class="stat-card accent-danger"><span class="stat-label">Short</span><span class="stat-value" id="repShort">0</span><span style="font-size:11.5px; color:var(--text-muted);" id="repPctShort">0%</span></div>
+      <div class="stat-card accent-warning"><span class="stat-label">Over</span><span class="stat-value" id="repOver">0</span><span style="font-size:11.5px; color:var(--text-muted);" id="repPctOver">0%</span></div>
+    </div>
+
+    <div class="card-box" style="margin-bottom:14px;">
+      <div style="display:flex; justify-content:space-between; margin-bottom:8px; font-size:13px; color:var(--text-muted);">
+        <span>Progress</span><span id="repProgressPercent">0%</span>
+      </div>
+      <div class="progress-bar-custom"><div class="fill" id="repProgressFill" style="width:0%;"></div></div>
+      <div id="repAccuracyWrap" style="margin-top:10px; font-size:13px; color:var(--text-muted); display:none;">
+        Accuracy: <b id="repAccuracy">0%</b>
+      </div>
+    </div>
+
+    <!-- ============ RINGKASAN NILAI INVENTORY (Rupiah, dari Unit Price Master Data) ============ -->
+    <div class="card-box">
+      <div style="font-weight:700; margin-bottom:2px;">Ringkasan Nilai Inventory</div>
+      <div style="font-size:12px; color:var(--text-muted); margin-bottom:12px;">Dihitung dari Unit Price di Master Data (DH17S) x selisih (variance) hasil stock take</div>
+      <div class="grid-3">
+        <div class="stat-card accent-success">
+          <span class="stat-label">Nilai Balanced</span>
+          <span class="stat-value" id="repValBalanced" style="font-size:16px;">Rp 0</span>
+          <span style="font-size:11.5px; color:var(--text-muted);" id="repPctValBalanced">0%</span>
+        </div>
+        <div class="stat-card accent-danger">
+          <span class="stat-label">Nilai Short</span>
+          <span class="stat-value" id="repValShort" style="font-size:16px;">Rp 0</span>
+          <span style="font-size:11.5px; color:var(--text-muted);" id="repPctValShort">0%</span>
+        </div>
+        <div class="stat-card accent-warning">
+          <span class="stat-label">Nilai Over</span>
+          <span class="stat-value" id="repValOver" style="font-size:16px;">Rp 0</span>
+          <span style="font-size:11.5px; color:var(--text-muted);" id="repPctValOver">0%</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Detail report -->
+  <div id="reportDetailSection" style="display:none;">
+    <div class="card-box" style="margin-bottom:14px;">
+      <div class="grid-2" style="margin-bottom:10px;">
+        <div>
+          <label class="form-label-app">Dari Tanggal</label>
+          <input type="date" class="form-control-app" id="detailFilterDateFrom">
+        </div>
+        <div>
+          <label class="form-label-app">Sampai Tanggal</label>
+          <input type="date" class="form-control-app" id="detailFilterDateTo">
+        </div>
+      </div>
+      <div class="grid-3" style="margin-bottom:10px;">
+        <input type="text" class="form-control-app" id="detailFilterPartNo" placeholder="Part Number">
+        <select class="form-control-app" id="detailFilterWarehouse"><option value="">Semua Warehouse</option></select>
+        <select class="form-control-app" id="detailFilterUser"><option value="">Semua User</option></select>
+      </div>
+      <div class="grid-3">
+        <select class="form-control-app" id="detailFilterStatus">
+          <option value="">Semua Status</option>
+          <option value="Balanced">Balanced</option>
+          <option value="Need Verification">Need Verification</option>
+          <option value="Verified">Verified</option>
+        </select>
+        <button class="btn-app btn-app-primary" onclick="loadDetailReport()"><span class="material-icons">filter_alt</span> Filter</button>
+        <button class="btn-app btn-app-light" onclick="exportCurrentReport()"><span class="material-icons">download</span> Download Excel</button>
+      </div>
+    </div>
+
+    <!-- Ringkasan qty (%) & nilai (Rupiah, %) untuk hasil filter yang sedang tampil -->
+    <div class="grid-3" style="margin-bottom:14px;">
+      <div class="stat-card accent-success">
+        <span class="stat-label">Balanced</span>
+        <span class="stat-value" id="detSumBalanced" style="font-size:18px;">0 (0%)</span>
+        <span style="font-size:11.5px; color:var(--text-muted);" id="detSumValBalanced">Rp 0 (0%)</span>
+      </div>
+      <div class="stat-card accent-danger">
+        <span class="stat-label">Short</span>
+        <span class="stat-value" id="detSumShort" style="font-size:18px;">0 (0%)</span>
+        <span style="font-size:11.5px; color:var(--text-muted);" id="detSumValShort">Rp 0 (0%)</span>
+      </div>
+      <div class="stat-card accent-warning">
+        <span class="stat-label">Over</span>
+        <span class="stat-value" id="detSumOver" style="font-size:18px;">0 (0%)</span>
+        <span style="font-size:11.5px; color:var(--text-muted);" id="detSumValOver">Rp 0 (0%)</span>
+      </div>
+    </div>
+
+    <div class="table-scroll">
+      <table class="table-app">
+        <thead>
+          <tr><th>Date</th><th>Part No</th><th>Desc</th><th>WH</th><th>Bin</th><th>Sys</th><th>Phy</th>
+            <th>Var</th><th>Nilai (Rp)</th><th>Var Verify</th><th>Status Var</th><th>Status Verifikasi</th><th>User</th></tr>
+        </thead>
+        <tbody id="detailReportBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- ============ MODAL DETAIL INVENTORY CHECK (tombol "view" di Status Verifikasi) ============ -->
+<div class="modal-overlay" id="detailViewModal">
+  <div class="modal-box" style="max-width:520px;">
+    <div class="modal-header">
+      <h5>Detail Inventory Check</h5>
+      <span class="material-icons modal-close" onclick="closeModal('detailViewModal')">close</span>
+    </div>
+    <div class="grid-2" style="margin-bottom:14px; row-gap:14px;">
+      <div>
+        <label class="form-label-app">Date</label>
+        <div style="font-weight:600; font-size:14.5px;" id="dvDate">-</div>
+      </div>
+      <div>
+        <label class="form-label-app">Stock Code</label>
+        <div style="font-weight:600; font-size:14.5px;" id="dvStockCode">-</div>
+      </div>
+      <div>
+        <label class="form-label-app">Part Number</label>
+        <div style="font-weight:600; font-size:14.5px;" id="dvPartNo">-</div>
+      </div>
+      <div>
+        <label class="form-label-app">Description</label>
+        <div style="font-weight:600; font-size:14.5px;" id="dvDesc">-</div>
+      </div>
+      <div>
+        <label class="form-label-app">Bin</label>
+        <div style="font-weight:600; font-size:14.5px;" id="dvBin">-</div>
+      </div>
+    </div>
+    <div id="dvPhotoWrap" style="display:none;">
+      <label class="form-label-app">Item Photo</label>
+      <img id="dvPhoto" style="width:100%; border-radius:12px;" onerror="document.getElementById('dvPhotoWrap').style.display='none'; document.getElementById('dvNoPhoto').style.display='block';">
+    </div>
+    <div class="empty-state" id="dvNoPhoto" style="padding:26px 20px; display:none;">
+      <span class="material-icons">image</span>
+      <div>Tidak ada foto untuk item ini</div>
+    </div>
+    <button class="btn-app btn-app-outline btn-app-block" style="margin-top:16px;" onclick="closeModal('detailViewModal')">Close</button>
+  </div>
+</div>

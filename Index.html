@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <?!= include('Style'); ?>
+</head>
+<body>
+
+  <!-- ============ ONBOARDING (first time user) ============ -->
+  <div class="modal-overlay show" id="onboardingModal">
+    <div class="modal-box" style="max-width:400px;">
+      <div style="text-align:center; margin-bottom:18px;">
+        <span class="material-icons" style="font-size:44px; color:var(--primary);">inventory_2</span>
+        <h5 style="margin-top:8px;">Selamat Datang</h5>
+        <p style="color:var(--text-muted); font-size:13.5px;">Warehouse Cycle Count App</p>
+      </div>
+      <label class="form-label-app">Nama Anda</label>
+      <input type="text" class="form-control-app" id="onboardName" placeholder="Contoh: Budi Santoso" style="margin-bottom:14px;">
+      <label class="form-label-app">Warehouse</label>
+      <select class="form-control-app" id="onboardWarehouse" style="margin-bottom:18px;"></select>
+      <button class="btn-app btn-app-primary btn-app-block btn-app-lg" onclick="saveOnboarding()">
+        <span class="material-icons">login</span> Mulai
+      </button>
+    </div>
+  </div>
+
+  <!-- ============ ADMIN LOGIN MODAL ============ -->
+  <div class="modal-overlay" id="adminLoginModal">
+    <div class="modal-box" style="max-width:380px;">
+      <div class="modal-header">
+        <h5><span class="material-icons" style="vertical-align:middle;">admin_panel_settings</span> Login Admin</h5>
+        <span class="material-icons modal-close" onclick="closeModal('adminLoginModal')">close</span>
+      </div>
+      <label class="form-label-app">Username</label>
+      <input type="text" class="form-control-app" id="adminUsernameInput" placeholder="Username admin" style="margin-bottom:14px;" autocomplete="off">
+      <label class="form-label-app">Password Admin</label>
+      <input type="password" class="form-control-app" id="adminPasswordInput" placeholder="Masukkan password" style="margin-bottom:16px;" onkeydown="if(event.key==='Enter') submitAdminLogin();">
+      <button class="btn-app btn-app-primary btn-app-block" onclick="submitAdminLogin()">Masuk</button>
+    </div>
+  </div>
+
+  <!-- ============ HEADER ============ -->
+  <div class="app-header">
+    <div class="brand">
+      <span class="material-icons">inventory_2</span>
+      <span class="d-none d-sm-inline">Warehouse Cycle Count</span>
+    </div>
+    <div style="display:flex; align-items:center; gap:8px;">
+      <div class="user-chip" id="adminChip" style="display:none; background:#fce8e6; color:#a50e0e; cursor:pointer;" onclick="adminLogoutConfirm()" title="Klik untuk logout admin">
+        <span class="material-icons" style="font-size:18px;">admin_panel_settings</span>
+        <span id="adminChipName">-</span>
+        <span class="material-icons" style="font-size:16px;">logout</span>
+      </div>
+      <div class="user-chip" id="userChip">
+        <span class="material-icons" style="font-size:18px;">person</span>
+        <span id="userChipName">-</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="app-body">
+    <!-- ============ SIDEBAR (desktop) ============ -->
+    <div class="sidebar">
+      <div class="nav-item" data-page="dashboard" onclick="navigateTo('dashboard')">
+        <span class="material-icons">dashboard</span> Home
+      </div>
+      <div class="nav-group">
+        <div class="nav-item nav-parent" data-page="stocktake" onclick="toggleStockTakeMenu()">
+          <span class="material-icons">fact_check</span> Stock Taking
+          <span class="material-icons nav-chevron" id="stMenuChevron">expand_more</span>
+        </div>
+        <div class="nav-submenu" id="stSubmenu">
+          <div class="nav-subitem" data-stsub="manual" onclick="goStockTake('manual')">Regular Stock Take</div>
+          <div class="nav-subitem" data-stsub="random" onclick="goStockTake('random')">Random Stock Take</div>
+        </div>
+      </div>
+      <div class="nav-item" data-page="report" onclick="navigateTo('report')">
+        <span class="material-icons">bar_chart</span> Report
+      </div>
+
+      <div class="nav-divider"></div>
+      <div class="nav-label">Admin Area</div>
+      <div class="nav-item" data-page="verification" onclick="navigateTo('verification')">
+        <span class="material-icons">rule</span> Verification
+      </div>
+      <div class="nav-item" data-page="admin" onclick="navigateTo('admin')">
+        <span class="material-icons">upload_file</span> Upload Master
+      </div>
+      <div class="nav-item" data-page="usermgmt" onclick="navigateTo('usermgmt')">
+        <span class="material-icons">group</span> User Management
+      </div>
+      <div class="nav-item" data-page="unregistered" onclick="navigateTo('unregistered')">
+        <span class="material-icons">help_center</span> Part Tidak Terdaftar
+      </div>
+      <div class="nav-item" data-page="history" onclick="navigateTo('history')">
+        <span class="material-icons">history</span> History &amp; Audit
+      </div>
+    </div>
+
+    <!-- ============ MAIN CONTENT ============ -->
+    <div class="main-content">
+      <?!= include('Dashboard'); ?>
+      <?!= include('StockTakePage'); ?>
+      <?!= include('VerificationPage'); ?>
+      <?!= include('ReportPage'); ?>
+      <?!= include('Admin'); ?>
+      <?!= include('UserManagementPage'); ?>
+      <?!= include('UnregisteredPartPage'); ?>
+      <?!= include('History'); ?>
+    </div>
+  </div>
+
+  <!-- ============ BOTTOM NAV (mobile) ============ -->
+  <div class="bottom-nav">
+    <div class="nav-item" data-page="dashboard" onclick="navigateTo('dashboard')">
+      <span class="material-icons">dashboard</span><span>Home</span>
+    </div>
+    <div class="nav-item" data-page="stocktake" onclick="navigateTo('stocktake')">
+      <span class="material-icons">fact_check</span><span>Count</span>
+    </div>
+    <div class="nav-item" data-page="verification" onclick="navigateTo('verification')">
+      <span class="material-icons">rule</span><span>Verify</span>
+    </div>
+    <div class="nav-item" data-page="report" onclick="navigateTo('report')">
+      <span class="material-icons">bar_chart</span><span>Report</span>
+    </div>
+    <div class="nav-item" data-page="admin" onclick="navigateTo('admin')">
+      <span class="material-icons">more_horiz</span><span>Admin</span>
+    </div>
+  </div>
+
+  <!-- ============ GLOBAL TOAST & LOADING ============ -->
+  <div class="toast-app" id="toastApp"></div>
+  <div class="loading-overlay" id="loadingOverlay">
+    <div class="spinner"></div>
+    <div style="font-size:13px; color:var(--text-muted);" id="loadingText">Memproses...</div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <?!= include('JavaScript'); ?>
+</body>
+</html>

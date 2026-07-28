@@ -1,0 +1,27 @@
+<div class="page" id="page-history">
+  <div class="page-title">History &amp; Audit Log</div>
+  <div class="page-subtitle">Riwayat upload master dan seluruh aktivitas sistem</div>
+
+  <div class="search-type-tabs">
+    <div class="tab active" data-htab="upload" onclick="setHistoryTab('upload')">Upload History</div>
+    <div class="tab" data-htab="audit" onclick="setHistoryTab('audit')">Audit Log</div>
+  </div>
+
+  <div id="uploadHistorySection">
+    <div class="table-scroll">
+      <table class="table-app">
+        <thead><tr><th>Upload Date</th><th>File Name</th><th>Total Items</th><th>Uploaded By</th><th>Status</th></tr></thead>
+        <tbody id="uploadHistoryBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="auditLogSection" style="display:none;">
+    <div class="table-scroll">
+      <table class="table-app">
+        <thead><tr><th>Date</th><th>Time</th><th>User</th><th>Action</th><th>Detail</th></tr></thead>
+        <tbody id="auditLogBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,128 @@
+<div class="page" id="page-verification">
+  <div class="page-title">Verification</div>
+  <div class="page-subtitle">Item dengan selisih (variance) yang butuh verifikasi</div>
+
+  <div class="search-type-tabs">
+    <div class="tab active" data-status="Pending" onclick="setVerifFilter('Pending')">Pending</div>
+    <div class="tab" data-status="Verified" onclick="setVerifFilter('Verified')">Verified</div>
+    <div class="tab" data-status="All" onclick="setVerifFilter('All')">Semua</div>
+  </div>
+
+  <div class="card-box" style="margin-bottom:14px;">
+    <div class="grid-3" style="margin-bottom:10px;">
+      <div class="search-box-wrap" style="margin-bottom:0;">
+        <span class="material-icons">search</span>
+        <input type="text" class="search-box" id="verifSearchPartNo" placeholder="Cari Part Number..." oninput="onVerifSearchInput()" autocomplete="off">
+      </div>
+      <div>
+        <label class="form-label-app">Dari Tanggal</label>
+        <input type="date" class="form-control-app" id="verifDateFrom" onchange="loadVerificationList()">
+      </div>
+      <div>
+        <label class="form-label-app">Sampai Tanggal</label>
+        <input type="date" class="form-control-app" id="verifDateTo" onchange="loadVerificationList()">
+      </div>
+    </div>
+    <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px;">
+      <label class="form-label-app" style="margin-bottom:0;">Urutkan</label>
+      <select class="form-control-app" id="verifSortSelect" style="max-width:220px;" onchange="setVerifSort(this.value)">
+        <option value="date_desc">Tanggal (Terbaru)</option>
+        <option value="date_asc">Tanggal (Terlama)</option>
+        <option value="part_asc">Part Number (A-Z)</option>
+        <option value="part_desc">Part Number (Z-A)</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="table-scroll">
+    <table class="table-app">
+      <thead>
+        <tr>
+          <th>Date</th><th>Part No</th><th>Description</th><th>Warehouse</th>
+          <th>System</th><th>Physical</th><th>Variance</th><th>Status</th><th></th>
+        </tr>
+      </thead>
+      <tbody id="verifTableBody"></tbody>
+    </table>
+  </div>
+  <div class="empty-state" id="verifEmptyState" style="display:none;">
+    <span class="material-icons">rule</span>
+    <div>Tidak ada item untuk ditampilkan</div>
+  </div>
+</div>
+
+<!-- ============ MODAL VERIFICATION DETAIL ============ -->
+<div class="modal-overlay" id="verifModal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h5>Detail Verifikasi</h5>
+      <span class="material-icons modal-close" onclick="closeModal('verifModal')">close</span>
+    </div>
+
+    <div class="card-box" style="margin-bottom:14px; background:var(--bg); border:none;">
+      <div style="font-weight:700; font-size:16px;" id="vPartNo">-</div>
+      <div style="font-size:13.5px; color:var(--text-muted);" id="vPartDesc">-</div>
+      <div style="font-size:12.5px; color:var(--text-muted); margin-top:6px;">
+        Warehouse: <b id="vWarehouse">-</b> &nbsp;|&nbsp; Bin: <b id="vBin">-</b>
+      </div>
+    </div>
+
+    <div class="grid-3" style="margin-bottom:14px;">
+      <div class="stat-card"><span class="stat-label">System</span><span class="stat-value" id="vSystemQty">0</span></div>
+      <div class="stat-card"><span class="stat-label">Physical (Operator)</span><span class="stat-value" id="vPhysicalQty">0</span></div>
+      <div class="stat-card" id="vVarianceCard"><span class="stat-label">Variance</span><span class="stat-value" id="vVariance">0</span></div>
+    </div>
+
+    <label class="form-label-app">Qty Verifikasi *</label>
+    <input type="number" class="form-control-app" id="vVerifiedQty" placeholder="Qty hasil pengecekan verifikasi" style="margin-bottom:14px;" inputmode="decimal">
+    <div style="font-size:12px; color:var(--text-muted); margin-top:-10px; margin-bottom:14px;">
+      Default terisi sama dengan Physical Qty dari operator - ubah kalau hasil cek ulang berbeda.
+    </div>
+
+    <div id="vPhotoWrap" style="margin-bottom:14px; display:none;">
+      <label class="form-label-app">Foto</label>
+      <img id="vPhoto" style="width:100%; border-radius:12px;">
+    </div>
+
+    <button class="btn-app btn-app-outline btn-app-block" style="margin-bottom:14px;" onclick="toggleMoreDetail()">
+      <span class="material-icons">expand_more</span> <span id="vMoreLabel">MORE - Detail Master Data</span>
+    </button>
+
+    <div id="vMoreDetail" style="display:none; margin-bottom:14px;">
+      <div class="table-scroll">
+        <table class="table-app" id="vMoreTable"><tbody></tbody></table>
+      </div>
+    </div>
+
+    <div style="margin-bottom:14px;">
+      <label class="form-label-app">Justification *</label>
+      <select class="form-control-app" id="vJustification">
+        <option value="">-- Pilih --</option>
+        <option>Not Found</option>
+        <option>Wrong Bin</option>
+        <option>Wrong Label</option>
+        <option>Issued not Processed</option>
+        <option>Receipt not Processed</option>
+        <option>Damaged</option>
+        <option>Borrowed</option>
+        <option>Counting Error</option>
+        <option>Others</option>
+      </select>
+    </div>
+
+    <div style="margin-bottom:14px;">
+      <label class="form-label-app">Comment</label>
+      <textarea class="form-control-app" id="vComment" rows="2" placeholder="Catatan verifikasi"></textarea>
+    </div>
+
+    <label style="display:flex; align-items:center; gap:8px; margin-bottom:16px; font-size:14px; cursor:pointer;">
+      <input type="checkbox" id="vVerifiedCheckbox" style="width:18px; height:18px;">
+      Saya konfirmasi item ini sudah diverifikasi
+    </label>
+
+    <input type="hidden" id="vTransactionId">
+    <button class="btn-app btn-app-primary btn-app-block btn-app-lg" onclick="submitVerification()">
+      <span class="material-icons">check_circle</span> Save Verification
+    </button>
+  </div>
+</div>

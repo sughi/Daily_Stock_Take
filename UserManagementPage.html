@@ -1,0 +1,70 @@
+<div class="page" id="page-usermgmt">
+  <div class="page-title">User Management</div>
+  <div class="page-subtitle">Kelola daftar user (nama &amp; warehouse) yang boleh menggunakan aplikasi ini</div>
+
+  <div id="umLockedState" class="card-box" style="text-align:center; padding:40px 20px;">
+    <span class="material-icons" style="font-size:44px; color:var(--text-muted);">lock</span>
+    <div style="font-weight:600; margin:10px 0 4px;">Area Admin Terkunci</div>
+    <div style="font-size:13px; color:var(--text-muted); margin-bottom:16px;">Login sebagai admin untuk mengelola user</div>
+    <button class="btn-app btn-app-primary" onclick="openModal('adminLoginModal')">
+      <span class="material-icons">login</span> Login Admin
+    </button>
+  </div>
+
+  <div id="umUnlockedContent" style="display:none;">
+    <div style="display:flex; justify-content:flex-end; margin-bottom:14px;">
+      <button class="btn-app btn-app-primary" onclick="openAddUserModal()">
+        <span class="material-icons">person_add</span> Tambah User
+      </button>
+    </div>
+
+    <div class="table-scroll">
+      <table class="table-app">
+        <thead>
+          <tr><th>Nama</th><th>Warehouse</th><th>Role</th><th>Status</th><th></th></tr>
+        </thead>
+        <tbody id="userMgmtTableBody"></tbody>
+      </table>
+    </div>
+    <div class="empty-state" id="userMgmtEmptyState" style="display:none;">
+      <span class="material-icons">group_off</span>
+      <div>Belum ada user terdaftar</div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ MODAL ADD/EDIT USER ============ -->
+<div class="modal-overlay" id="userFormModal">
+  <div class="modal-box" style="max-width:420px;">
+    <div class="modal-header">
+      <h5 id="userFormTitle">Tambah User</h5>
+      <span class="material-icons modal-close" onclick="closeModal('userFormModal')">close</span>
+    </div>
+
+    <input type="hidden" id="umUserId">
+
+    <label class="form-label-app">Nama</label>
+    <input type="text" class="form-control-app" id="umName" placeholder="Nama lengkap" style="margin-bottom:12px;">
+
+    <label class="form-label-app">Warehouse</label>
+    <select class="form-control-app" id="umWarehouse" style="margin-bottom:12px;"></select>
+
+    <label class="form-label-app">Role</label>
+    <select class="form-control-app" id="umRole" style="margin-bottom:12px;">
+      <option value="Operator">Operator</option>
+      <option value="Supervisor">Supervisor</option>
+    </select>
+
+    <div id="umStatusWrap" style="display:none; margin-bottom:16px;">
+      <label class="form-label-app">Status</label>
+      <select class="form-control-app" id="umStatus">
+        <option value="Active">Active</option>
+        <option value="Inactive">Inactive</option>
+      </select>
+    </div>
+
+    <button class="btn-app btn-app-primary btn-app-block" onclick="submitUserForm()">
+      <span class="material-icons">save</span> Simpan
+    </button>
+  </div>
+</div>

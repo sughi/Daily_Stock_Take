@@ -1,0 +1,55 @@
+<div class="page active" id="page-dashboard">
+  <div class="page-title">Home Dashboard</div>
+  <div class="page-subtitle" id="dashboardDate">-</div>
+
+  <div class="card-box" style="margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+    <div>
+      <div style="font-size:12.5px; color:var(--text-muted); font-weight:500;">Master Data</div>
+      <div style="font-size:20px; font-weight:700;" id="dbMasterItems">0 items</div>
+      <div style="font-size:12px; color:var(--text-muted);">Upload terakhir: <span id="dbLastUpload">-</span></div>
+    </div>
+    <span class="material-icons" style="font-size:36px; color:var(--primary-light); background:var(--primary); border-radius:12px; padding:8px; color:#fff;">inventory</span>
+  </div>
+
+  <div class="card-box" style="margin-bottom:16px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <span style="font-weight:600; font-size:14px;">Today's Progress</span>
+      <span style="font-size:13px; color:var(--text-muted);"><span id="dbTodayCount">0</span> / <span id="dbDailyTarget">0</span></span>
+    </div>
+    <div class="progress-bar-custom"><div class="fill" id="dbProgressFill" style="width:0%;"></div></div>
+  </div>
+
+  <div class="grid-4" style="margin-bottom:16px;">
+    <div class="stat-card accent-primary">
+      <span class="stat-label">Week Progress</span>
+      <span class="stat-value" id="dbWeekProgress">0</span>
+    </div>
+    <div class="stat-card accent-primary">
+      <span class="stat-label">Month Progress</span>
+      <span class="stat-value" id="dbMonthProgress">0</span>
+    </div>
+    <div class="stat-card accent-success">
+      <span class="stat-label">Balanced</span>
+      <span class="stat-value" id="dbBalanced">0</span>
+    </div>
+    <div class="stat-card accent-warning">
+      <span class="stat-label">Need Verification</span>
+      <span class="stat-value" id="dbNeedVerif">0</span>
+    </div>
+  </div>
+
+  <div class="grid-2" style="margin-bottom:16px;">
+    <div class="stat-card accent-danger">
+      <span class="stat-label">Total Short</span>
+      <span class="stat-value" id="dbShort">0</span>
+    </div>
+    <div class="stat-card accent-warning">
+      <span class="stat-label">Total Over</span>
+      <span class="stat-value" id="dbOver">0</span>
+    </div>
+  </div>
+
+  <button class="btn-app btn-app-primary btn-app-block btn-app-lg" onclick="navigateTo('stocktake')">
+    <span class="material-icons">fact_check</span> Mulai Stock Taking
+  </button>
+</div>

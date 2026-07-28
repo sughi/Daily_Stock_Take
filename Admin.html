@@ -1,0 +1,184 @@
+<div class="page" id="page-admin">
+  <div class="page-title">Admin</div>
+  <div class="page-subtitle">Upload Master Data, Setting Aplikasi</div>
+
+  <!-- Locked state -->
+  <div id="adminLockedState" class="card-box" style="text-align:center; padding:40px 20px;">
+    <span class="material-icons" style="font-size:44px; color:var(--text-muted);">lock</span>
+    <div style="font-weight:600; margin:10px 0 4px;">Area Admin Terkunci</div>
+    <div style="font-size:13px; color:var(--text-muted); margin-bottom:16px;">Login sebagai admin untuk mengakses fitur ini</div>
+    <button class="btn-app btn-app-primary" onclick="openModal('adminLoginModal')">
+      <span class="material-icons">login</span> Login Admin
+    </button>
+  </div>
+
+  <!-- Unlocked content -->
+  <div id="adminUnlockedContent" style="display:none;">
+
+    <div class="card-box" style="margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+      <div>
+        <div style="font-weight:700;">Login sebagai <span id="adminUnlockedName">-</span></div>
+        <div style="font-size:12.5px; color:var(--text-muted);">Klik badge Admin di pojok kanan atas untuk logout</div>
+      </div>
+      <button class="btn-app btn-app-outline" onclick="adminLogoutConfirm()">
+        <span class="material-icons">logout</span> Logout
+      </button>
+    </div>
+
+    <div class="card-box" style="margin-bottom:16px; display:flex; justify-content:space-between; align-items:center;">
+      <div>
+        <div style="font-weight:700;">User Management</div>
+        <div style="font-size:12.5px; color:var(--text-muted);">Kelola daftar user yang boleh pakai aplikasi</div>
+      </div>
+      <button class="btn-app btn-app-outline" onclick="navigateTo('usermgmt')">
+        <span class="material-icons">group</span> Kelola
+      </button>
+    </div>
+
+    <div class="card-box" style="margin-bottom:16px; display:flex; justify-content:space-between; align-items:center;">
+      <div>
+        <div style="font-weight:700;">Part Tidak Terdaftar</div>
+        <div style="font-size:12.5px; color:var(--text-muted);">Review part yang dilaporkan operator</div>
+      </div>
+      <button class="btn-app btn-app-outline" onclick="navigateTo('unregistered')">
+        <span class="material-icons">help_center</span> Review
+      </button>
+    </div>
+
+    <div class="card-box" style="margin-bottom:16px;">
+      <div style="font-weight:700; margin-bottom:4px;">Upload Master Data (DH17S)</div>
+      <div style="font-size:12.5px; color:var(--text-muted); margin-bottom:14px;">Upload file Excel dari Ellipse. Data MASTER_PART akan digantikan sepenuhnya, transaksi stock taking tidak akan terhapus.</div>
+
+      <div class="photo-upload-box" id="uploadDropZone" onclick="document.getElementById('masterFileInput').click()">
+        <span class="material-icons" style="font-size:32px;">upload_file</span>
+        <div style="margin-top:6px; font-size:13.5px;" id="uploadFileLabel">Klik untuk pilih file Excel (.xlsx)</div>
+      </div>
+      <input type="file" id="masterFileInput" accept=".xlsx,.xls" style="display:none;" onchange="onMasterFileSelected(event)">
+
+      <div id="uploadSummaryBox" style="display:none; margin-top:16px;">
+        <div class="grid-3" style="margin-bottom:14px;">
+          <div class="stat-card"><span class="stat-label">Total Rows</span><span class="stat-value" id="upTotalRows">0</span></div>
+          <div class="stat-card accent-warning"><span class="stat-label">Duplicates</span><span class="stat-value" id="upDuplicates">0</span></div>
+          <div class="stat-card accent-success"><span class="stat-label">Ready to Import</span><span class="stat-value" id="upReadyImport">0</span></div>
+        </div>
+        <div style="font-size:12.5px; color:var(--text-muted); margin-bottom:14px;">
+          Blank Part: <b id="upBlankPart">0</b> &nbsp;|&nbsp; Blank Bin: <b id="upBlankBin">0</b>
+        </div>
+        <button class="btn-app btn-app-primary btn-app-block" id="confirmImportBtn" onclick="confirmMasterImport()">
+          <span class="material-icons">cloud_upload</span> Import Sekarang
+        </button>
+      </div>
+    </div>
+
+    <!-- ============ RANDOM STOCK TAKE ============ -->
+    <div class="card-box" style="margin-bottom:16px;">
+      <div style="font-weight:700; margin-bottom:4px;">Random Stock Take</div>
+      <div style="font-size:12.5px; color:var(--text-muted); margin-bottom:14px;">
+        Buat daftar part acak untuk dihitung operator hari ini. Daftar ini otomatis dianggap kadaluarsa
+        (Expired) begitu tanggal berganti besok.
+      </div>
+
+      <div class="grid-2" style="margin-bottom:12px;">
+        <div>
+          <label class="form-label-app">Warehouse (opsional)</label>
+          <select class="form-control-app" id="randomGenWarehouse"><option value="">Semua Warehouse</option></select>
+        </div>
+        <div>
+          <label class="form-label-app">Jumlah Part</label>
+          <input type="number" class="form-control-app" id="randomGenCount" placeholder="Contoh: 20" min="1">
+        </div>
+      </div>
+      <button class="btn-app btn-app-primary btn-app-block" onclick="generateRandomList()">
+        <span class="material-icons">shuffle</span> Generate Random List Hari Ini
+      </button>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; margin:18px 0 8px;">
+        <span style="font-weight:600; font-size:13.5px;">Daftar Hari Ini (<span id="randomTodayCount">0</span> item)</span>
+        <button class="btn-app btn-app-light" style="padding:6px 12px; font-size:12px; color:var(--danger);" onclick="clearRandomList()">
+          <span class="material-icons" style="font-size:15px;">delete_sweep</span> Hapus Daftar Hari Ini
+        </button>
+      </div>
+      <div class="table-scroll" style="max-height:280px; overflow-y:auto;">
+        <table class="table-app">
+          <thead><tr><th>Part No</th><th>Desc</th><th>WH</th><th>Bin</th><th>Sys Qty</th><th>Status</th></tr></thead>
+          <tbody id="randomAdminListBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ============ KELOLA ADMIN (MULTI-ADMIN) ============ -->
+    <div class="card-box" style="margin-bottom:16px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+        <div style="font-weight:700;">Kelola Admin</div>
+        <button class="btn-app btn-app-outline" style="padding:7px 12px; font-size:12.5px;" onclick="openAddAdminModal()">
+          <span class="material-icons" style="font-size:16px;">person_add</span> Tambah Admin
+        </button>
+      </div>
+      <div style="font-size:12.5px; color:var(--text-muted); margin-bottom:14px;">Kelola akun-akun yang bisa login ke Area Admin</div>
+      <div class="table-scroll">
+        <table class="table-app">
+          <thead><tr><th>Username</th><th>Nama</th><th>Status</th><th></th></tr></thead>
+          <tbody id="adminAccountsTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card-box" style="margin-bottom:16px;">
+      <div style="font-weight:700; margin-bottom:10px;">Setting Aplikasi</div>
+      <label class="form-label-app">Daily Target</label>
+      <input type="number" class="form-control-app" id="settingDailyTarget" style="margin-bottom:12px;">
+      <label class="form-label-app">Daftar Warehouse (pisahkan koma)</label>
+      <input type="text" class="form-control-app" id="settingWarehouseList" style="margin-bottom:14px;">
+      <button class="btn-app btn-app-outline btn-app-block" onclick="saveSettings()">
+        <span class="material-icons">save</span> Simpan Setting
+      </button>
+    </div>
+
+    <div class="card-box">
+      <div style="font-weight:700; margin-bottom:10px;">Ganti Password Admin (akun saya sendiri)</div>
+      <label class="form-label-app">Password Lama</label>
+      <input type="password" class="form-control-app" id="oldAdminPassword" style="margin-bottom:12px;">
+      <label class="form-label-app">Password Baru</label>
+      <input type="password" class="form-control-app" id="newAdminPassword" style="margin-bottom:14px;">
+      <button class="btn-app btn-app-outline btn-app-block" onclick="submitChangePassword()">
+        <span class="material-icons">key</span> Ganti Password
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ MODAL ADD/EDIT ADMIN ACCOUNT ============ -->
+<div class="modal-overlay" id="adminAccountFormModal">
+  <div class="modal-box" style="max-width:420px;">
+    <div class="modal-header">
+      <h5 id="adminAccountFormTitle">Tambah Admin</h5>
+      <span class="material-icons modal-close" onclick="closeModal('adminAccountFormModal')">close</span>
+    </div>
+
+    <input type="hidden" id="aaAdminId">
+
+    <label class="form-label-app">Username</label>
+    <input type="text" class="form-control-app" id="aaUsername" style="margin-bottom:12px;" autocomplete="off">
+
+    <label class="form-label-app">Nama</label>
+    <input type="text" class="form-control-app" id="aaName" style="margin-bottom:12px;">
+
+    <label class="form-label-app" id="aaPasswordLabel">Password</label>
+    <input type="password" class="form-control-app" id="aaPassword" placeholder="Minimal 4 karakter" style="margin-bottom:12px;" autocomplete="new-password">
+    <div id="aaPasswordHint" style="display:none; font-size:12px; color:var(--text-muted); margin-top:-8px; margin-bottom:12px;">
+      Kosongkan kalau tidak ingin mengganti password akun ini.
+    </div>
+
+    <div id="aaStatusWrap" style="display:none; margin-bottom:16px;">
+      <label class="form-label-app">Status</label>
+      <select class="form-control-app" id="aaStatus">
+        <option value="Active">Active</option>
+        <option value="Inactive">Inactive</option>
+      </select>
+    </div>
+
+    <button class="btn-app btn-app-primary btn-app-block" onclick="submitAdminAccountForm()">
+      <span class="material-icons">save</span> Simpan
+    </button>
+  </div>
+</div>

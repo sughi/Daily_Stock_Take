@@ -1,0 +1,180 @@
+<div class="page" id="page-stocktake">
+  <div class="page-title" id="stPageTitle">Regular Stock Take Dashboard</div>
+  <div class="page-subtitle" id="stPageSubtitle">Cari Part Number, Description, atau Bin untuk memulai menghitung (Regular Stock Take)</div>
+
+  <div class="search-type-tabs" style="margin-bottom:14px;">
+    <div class="tab active" data-stmode="manual" onclick="setStockTakeMode('manual')">Regular Stock Take</div>
+    <div class="tab" data-stmode="random" onclick="setStockTakeMode('random')">Random Stock Take</div>
+  </div>
+
+  <!-- ============ MODE: CARI MANUAL ============ -->
+  <div id="stManualSection">
+    <div class="search-type-tabs">
+      <div class="tab active" data-type="all" onclick="setSearchType('all')">Semua</div>
+      <div class="tab" data-type="part" onclick="setSearchType('part')">Part Number</div>
+      <div class="tab" data-type="description" onclick="setSearchType('description')">Description</div>
+      <div class="tab" data-type="bin" onclick="setSearchType('bin')">Bin</div>
+    </div>
+
+    <div class="search-box-wrap">
+      <span class="material-icons">search</span>
+      <input type="text" class="search-box" id="stSearchInput" placeholder="Ketik untuk mencari..." oninput="onSearchInput()" autocomplete="off">
+    </div>
+
+    <div id="stSearchResults"></div>
+
+    <div class="empty-state" id="stEmptyState">
+      <span class="material-icons">search</span>
+      <div>Ketik minimal 2 huruf untuk mulai mencari part</div>
+    </div>
+
+    <div id="stNoResultsReport" style="display:none; margin-top:6px;">
+      <div class="empty-state" style="padding:24px 20px;">
+        <span class="material-icons">search_off</span>
+        <div style="margin-bottom:12px;">Part tidak ditemukan di Master Data</div>
+        <button class="btn-app btn-app-outline" onclick="openReportUnregisteredModal()">
+          <span class="material-icons">report</span> Laporkan Part Tidak Terdaftar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ MODE: RANDOM STOCK TAKE ============ -->
+  <div id="stRandomSection" style="display:none;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
+      <span style="font-size:13px; color:var(--text-muted);">Daftar random hari ini (<span id="randomListCount">0</span> item, expired besok)</span>
+      <button class="btn-app btn-app-light" style="padding:6px 12px; font-size:12px;" onclick="loadRandomStockTakeList()">
+        <span class="material-icons" style="font-size:15px;">refresh</span> Refresh
+      </button>
+    </div>
+    <div id="randomStockTakeList"></div>
+    <div class="empty-state" id="randomEmptyState" style="display:none;">
+      <span class="material-icons">inventory_2</span>
+      <div>Belum ada daftar random untuk hari ini.<br>Minta Admin/Supervisor membuatnya di menu Admin.</div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ MODAL LAPOR PART TIDAK TERDAFTAR ============ -->
+<div class="modal-overlay" id="reportPartModal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h5>Laporkan Part Tidak Terdaftar</h5>
+      <span class="material-icons modal-close" onclick="closeModal('reportPartModal')">close</span>
+    </div>
+    <div style="font-size:12.5px; color:var(--text-muted); margin-bottom:14px;">
+      Laporan ini akan masuk ke daftar review Admin/Inventory Team untuk dicek manual.
+    </div>
+
+    <label class="form-label-app">Part Number *</label>
+    <input type="text" class="form-control-app" id="rpPartNo" style="margin-bottom:12px;">
+
+    <label class="form-label-app">Description</label>
+    <input type="text" class="form-control-app" id="rpDescription" placeholder="Kalau tahu, isi deskripsi part" style="margin-bottom:12px;">
+
+    <div class="grid-2" style="margin-bottom:12px;">
+      <div>
+        <label class="form-label-app">Qty Ditemukan</label>
+        <input type="number" class="form-control-app" id="rpQty" placeholder="0" min="0" inputmode="decimal">
+      </div>
+      <div>
+        <label class="form-label-app">Bin / Lokasi ditemukan</label>
+        <input type="text" class="form-control-app" id="rpBin" placeholder="Contoh: CH02.A01.B">
+      </div>
+    </div>
+
+    <label class="form-label-app">Catatan</label>
+    <textarea class="form-control-app" id="rpRemark" rows="2" placeholder="Catatan tambahan (opsional)" style="margin-bottom:14px;"></textarea>
+
+    <label class="form-label-app">Foto * (bisa pilih lebih dari 1)</label>
+    <div class="photo-upload-box" id="rpPhotoBox" onclick="document.getElementById('rpPhotoInput').click()">
+      <span class="material-icons">add_a_photo</span>
+      <div style="font-size:13px; margin-top:4px;">Ambil foto / pilih dari galeri (bisa pilih beberapa sekaligus)</div>
+    </div>
+    <div id="rpPhotoPreviewWrap" style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;"></div>
+    <!-- PERBAIKAN KAMERA HILANG (Android 14+/Chrome 120+): sejak Android 14, accept="image/*"
+         polos membuat Chrome membuka Android Photo Picker versi baru yang TIDAK punya tombol
+         Kamera sama sekali (cuma galeri). Trik "android/allowCamera" (tipe MIME non-standar)
+         memaksa Chrome kembali menampilkan menu lengkap: Kamera, Kamera (Video), Foto & video.
+         Ini workaround yang dipakai luas komunitas Chromium untuk isu ini (belum ada solusi
+         resmi dari Google per pertengahan 2026) - kalau suatu saat berhenti berfungsi karena
+         Chrome berubah lagi, cukup cek ulang apakah masih perlu / ada trik baru.
+         Atribut "multiple" ditambahkan supaya operator bisa pilih/ambil BEBERAPA foto sekaligus. -->
+    <input type="file" id="rpPhotoInput" accept="image/*,android/allowCamera" multiple style="display:none;" onchange="onReportPhotoSelected(event)">
+
+    <button class="btn-app btn-app-primary btn-app-block btn-app-lg" style="margin-top:16px;" onclick="submitReportUnregistered()">
+      <span class="material-icons">send</span> Kirim Laporan
+    </button>
+  </div>
+</div>
+
+<!-- ============ MODAL INPUT STOCK TAKE ============ -->
+<div class="modal-overlay" id="stockTakeModal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h5>Input Stock Take</h5>
+      <span class="material-icons modal-close" onclick="closeModal('stockTakeModal')">close</span>
+    </div>
+
+    <div id="stAlreadyCountedBadge" style="display:none; margin-bottom:12px;"></div>
+    <div id="stRandomSourceBadge" style="display:none; margin-bottom:12px;">
+      <span class="badge-app badge-primary"><span class="material-icons" style="font-size:14px;">shuffle</span> Dari daftar Random Stock Take</span>
+    </div>
+
+    <div class="card-box" style="margin-bottom:14px; background:var(--bg); border:none;">
+      <div style="font-weight:700; font-size:16px;" id="stPartNo">-</div>
+      <div style="font-size:13.5px; color:var(--text-muted); margin-top:2px;" id="stPartDesc">-</div>
+      <div style="display:flex; gap:14px; margin-top:8px; font-size:12.5px; color:var(--text-muted); flex-wrap:wrap;">
+        <span><span class="material-icons" style="font-size:14px; vertical-align:-2px;">place</span> Bin: <b id="stPartBin">-</b></span>
+        <span><span class="material-icons" style="font-size:14px; vertical-align:-2px;">warehouse</span> <b id="stPartWarehouse">-</b></span>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-bottom:14px;">
+      <div>
+        <label class="form-label-app">System Qty</label>
+        <input type="text" class="form-control-app" id="stSystemQty" readonly style="background:var(--bg);">
+      </div>
+      <div>
+        <label class="form-label-app">Physical Qty *</label>
+        <input type="number" class="form-control-app" id="stPhysicalQty" placeholder="0" inputmode="decimal">
+      </div>
+    </div>
+
+    <div id="stRecountReasonWrap" style="display:none; margin-bottom:14px;">
+      <label class="form-label-app">Alasan Recount</label>
+      <select class="form-control-app" id="stRecountReason">
+        <option value="Supervisor Request">Supervisor Request</option>
+        <option value="Correction">Correction</option>
+        <option value="Double Check">Double Check</option>
+      </select>
+    </div>
+
+    <div style="margin-bottom:14px;">
+      <label class="form-label-app">Remark</label>
+      <textarea class="form-control-app" id="stRemark" rows="2" placeholder="Catatan tambahan (opsional)"></textarea>
+    </div>
+
+    <div style="margin-bottom:16px;">
+      <label class="form-label-app">Foto (opsional)</label>
+      <div class="photo-upload-box" id="stPhotoBox" onclick="document.getElementById('stPhotoInput').click()">
+        <span class="material-icons">add_a_photo</span>
+        <div style="font-size:13px; margin-top:4px;">Ambil foto / pilih dari galeri</div>
+        <img id="stPhotoPreview" style="display:none;">
+      </div>
+      <!-- Atribut "capture" sengaja DIHAPUS supaya browser/HP menampilkan pilihan
+           "Ambil Foto" ATAU "Pilih dari Galeri" - kalau ada "capture" di sini, kebanyakan
+           browser mobile langsung paksa buka kamera tanpa opsi galeri.
+           PERBAIKAN KAMERA HILANG (Android 14+/Chrome 120+): accept="image/*" polos saja
+           TIDAK CUKUP lagi sejak Android 14 - Chrome membuka Android Photo Picker baru yang
+           tidak punya tombol Kamera. Tambahan "android/allowCamera" (MIME non-standar) memaksa
+           Chrome kembali ke menu lengkap (Kamera, Kamera Video, Foto & video). Workaround
+           komunitas Chromium, belum ada solusi resmi dari Google per pertengahan 2026. -->
+      <input type="file" id="stPhotoInput" accept="image/*,android/allowCamera" style="display:none;" onchange="onPhotoSelected(event)">
+    </div>
+
+    <button class="btn-app btn-app-primary btn-app-block btn-app-lg" onclick="submitStockTake()">
+      <span class="material-icons">save</span> Simpan
+    </button>
+  </div>
+</div>
