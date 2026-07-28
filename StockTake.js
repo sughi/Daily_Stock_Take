@@ -77,6 +77,7 @@ function saveStockTake(payload) {
       'Month': getMonthLabel_(now),
       'User': payload.user || 'unknown',
       'Part Number': payload.partNo,
+      'Stock Code': payload.stockCode || '', // <-- BARU
       'Description': payload.description || '',
       'Warehouse': payload.warehouse || '',
       'Bin': payload.bin || '',
@@ -123,16 +124,8 @@ function saveStockTake(payload) {
   }
 }
 
+
 /**
- * Ambil riwayat stock take untuk 1 Part Number (untuk halaman Part History)
+ * Ambil detail 1 part dari Master Data berdasarkan Part No + Bin Name.
+ * Dipakai saat item hasil search / random assignment diklik, untuk isi Modal Input Stock Take.
  */
-function getPartHistory(partNo) {
-  try {
-    var rows = readSheetAsObjects_(CONFIG.SHEETS.STOCKTAKE);
-    var result = rows.filter(function (r) { return r['Part Number'] === partNo; });
-    result.reverse(); // terbaru dulu
-    return successResponse_(result);
-  } catch (e) {
-    return errorResponse_(e.message);
-  }
-}

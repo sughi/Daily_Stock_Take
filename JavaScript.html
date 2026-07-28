@@ -250,33 +250,33 @@
   }
 
   function renderSearchResults(resp) {
-    var container = document.getElementById('stSearchResults');
-    var noResultsBox = document.getElementById('stNoResultsReport');
-    if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
-    if (resp.data.length === 0) {
-      container.innerHTML = '';
-      noResultsBox.style.display = 'block';
-      return;
-    }
-    noResultsBox.style.display = 'none';
-    // PENTING: Bin Name juga dikirim ke selectPart, supaya System Qty yang tampil
-    // nanti PASTI qty milik bin yang sedang dipilih ini (bukan bin lain dengan Part No sama).
-    // Bin & Stock On Hand ditebalkan supaya operator langsung terlihat lokasi & qty
-    // sistem tanpa harus buka detail dulu.
-    container.innerHTML = resp.data.map(function (item) {
-      var stockQty = (item['Stock On Hand'] !== undefined && item['Stock On Hand'] !== '') ? item['Stock On Hand'] : 0;
-      return '<div class="result-item" onclick=\'selectPart(' + JSON.stringify(item['Part No']) + ',' + JSON.stringify(item['Bin Name']) + ')\'>' +
-        '<div>' +
-        '<div class="part-no">' + escapeHtml(item['Part No']) + '</div>' +
-        '<div class="part-desc">' + escapeHtml(item['Description']) + '</div>' +
-        '<div class="part-bin">Bin: <b>' + escapeHtml(item['Bin Name']) + '</b> &middot; ' + escapeHtml(item['Warehouse ID']) +
-        ' &middot; Stock System: <b>' + escapeHtml(stockQty) + '</b></div>' +
-        '</div>' +
-        '<span class="material-icons" style="color:var(--primary);">chevron_right</span>' +
-        '</div>';
-    }).join('');
+  var container = document.getElementById('stSearchResults');
+  var noResultsBox = document.getElementById('stNoResultsReport');
+  if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons', true); return; }
+  if (resp.data.length === 0) {
+    container.innerHTML = '';
+    noResultsBox.style.display = 'block';
+    return;
   }
+  noResultsBox.style.display = 'none';
 
+  container.innerHTML = resp.data.map(function (item) {
+    var stockQty = (item['Stock On Hand'] !== undefined && item['Stock On Hand'] !== '') ? item['Stock On Hand'] : 0;
+    
+    // ✅ PERBAIKAN: Ambil Bin Name atau Bin (mana saja yang ada)
+    var binVal = item['Bin Name'] || item['Bin'] || item['Primary Bin Location'] || '';
+    
+    return '<div class="result-item" onclick=\'selectPart(' + JSON.stringify(item['Part No']) + ',' + JSON.stringify(binVal) + ')\'>' +
+      '<div>' +
+      '<div class="part-no">' + escapeHtml(item['Part No']) + '</div>' +
+      '<div class="part-desc">' + escapeHtml(item['Description']) + '</div>' +
+      '<div class="part-bin">Bin: <b>' + escapeHtml(binVal) + '</b> &middot; ' + escapeHtml(item['Warehouse ID'] || '') +
+      ' &middot; Stock System: <b>' + escapeHtml(stockQty) + '</b></div>' +
+      '</div>' +
+      '<span class="material-icons" style="color:var(--primary);">chevron_right</span>' +
+      '</div>';
+  }).join('');
+}
   function escapeHtml(v) {
     if (v === null || v === undefined) return '';
     return String(v).replace(/[&<>"']/g, function (c) {
@@ -329,7 +329,9 @@
     google.script.run.withSuccessHandler(function (resp) {
       hideLoading();
       if (!resp || !resp.success) { showToast((resp && resp.message) || 'Server tidak merespons - kemungkinan masalah jaringan. Coba lagi.', true); return; }
+      // ✅ PERBAIKAN: Set dulu objek resp.data ke appState.selectedPart
       appState.selectedPart = resp.data;
+      appState.selectedPart._stockCodeResolved = resp.data['Stock Code'] || '';
       appState.photoBase64 = null;
       appState.activeRandomAssignmentId = randomAssignmentId || null;
 
@@ -418,6 +420,7 @@
     var payload = {
       user: appState.user.name,
       partNo: appState.selectedPart['Part No'],
+      stockCode: appState.selectedPart._stockCodeResolved || '',
       description: appState.selectedPart['Description'],
       warehouse: appState.selectedPart['Warehouse ID'],
       bin: appState.selectedPart['Bin Name'],
@@ -516,8 +519,10 @@
       return '<tr>' +
         '<td>' + escapeHtml(r.date) + '</td>' +
         '<td><b>' + escapeHtml(r.partNo) + '</b></td>' +
+        '<td>' + escapeHtml(r.stockCode || '-') + '</td>' +    // <-- BARU
         '<td>' + escapeHtml(r.description) + '</td>' +
         '<td>' + escapeHtml(r.warehouse) + '</td>' +
+        '<td><b>' + escapeHtml(r.bin || '-') + '</b></td>' +   // <-- BARU
         '<td>' + r.systemQty + '</td>' +
         '<td>' + r.physicalQty + '</td>' +
         '<td style="' + varClass + 'font-weight:600;">' + r.variance + '</td>' +
@@ -701,6 +706,7 @@
         var nilaiRp = 'Rp ' + Math.round(Math.abs(Number(r['Variance Value']) || 0)).toLocaleString('id-ID');
 
         return '<tr><td>' + escapeHtml(r['Date']) + '</td><td><b>' + escapeHtml(r['Part Number']) + '</b></td>' +
+          '<td>' + escapeHtml(r['Stock Code'] || '-') + '</td>' +   // <-- BARU
           '<td>' + escapeHtml(r['Description']) + '</td><td>' + escapeHtml(r['Warehouse']) + '</td>' +
           '<td><b>' + escapeHtml(r['Bin']) + '</b></td><td>' + r['System Qty'] + '</td><td>' + r['Physical Qty'] + '</td>' +
           '<td style="' + varClass + 'font-weight:600;">' + r['Variance'] + '</td>' +

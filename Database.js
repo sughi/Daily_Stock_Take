@@ -68,7 +68,7 @@ var HEADER_ALIASES = {
 };
 
 var STOCKTAKE_HEADERS = [
-  'TransactionID', 'Date', 'Time', 'Week', 'Month', 'User', 'Part Number',
+  'TransactionID', 'Date', 'Time', 'Week', 'Month', 'User', 'Part Number', 'Stock Code',
   'Description', 'Warehouse', 'Bin', 'System Qty', 'Physical Qty', 'Variance',
   'Remark', 'Photo URL', 'Verification Status', 'Recount Reason', 'Created Date',
   'Random Assignment ID', 'Unit Price', 'Variance Value'
@@ -212,6 +212,14 @@ function migrateV3_UnitPriceAndValue() {
 function migrateV4_UnregisteredQty() {
   ensureColumnExists_(CONFIG.SHEETS.UNREGISTERED, 'Qty', 'Description');
   Logger.log('Migrasi V4 selesai! Kolom Qty siap dipakai di form Laporkan Part Tidak Terdaftar.');
+}
+
+/** MIGRASI V5 - jalankan sekali dari editor. Menambah kolom "Stock Code" ke
+ *  STOCKTAKE_TRANSACTION. Setelah ini, jalankan repairStockTakeTransactions()
+ *  untuk mengisi Stock Code baris-baris lama dari Master Data. */
+function migrateV5_StockCode() {
+  ensureColumnExists_(CONFIG.SHEETS.STOCKTAKE, 'Stock Code', 'Part Number');
+  Logger.log('Migrasi V5 selesai! Jalankan repairStockTakeTransactions() untuk isi Stock Code baris lama.');
 }
 
 function seedDefaultAdminIfEmpty_() {
@@ -377,42 +385,37 @@ function repairStockTakeTransactions() {
   var required = ['TransactionID', 'Date', 'Part Number', 'Bin', 'System Qty', 'Physical Qty', 'Variance', 'Unit Price', 'Variance Value'];
   var missing = required.filter(function (h) { return idx[h] === undefined; });
   if (missing.length) {
-    Logger.log('Kolom berikut belum ada di sheet: ' + missing.join(', ') + '. Jalankan dulu migrateV3_UnitPriceAndValue() (Unit Price/Variance Value belum ada), lalu jalankan ulang repairStockTakeTransactions() ini.');
+    Logger.log('Kolom berikut belum ada: ' + missing.join(', ') + '. Jalankan dulu migrateV3_UnitPriceAndValue().');
     return;
   }
+  var hasStockCode = idx['Stock Code'] !== undefined;
+  if (!hasStockCode) {
+    Logger.log('CATATAN: kolom "Stock Code" belum ada - jalankan migrateV5_StockCode() dulu, lalu jalankan ulang repair ini supaya Stock Code ikut diperbaiki.');
+  }
 
-  // Kunci kolom Date jadi Plain Text dulu, supaya baris yang diperbaiki tidak ke-convert lagi
   var numRowsFmt = Math.max(sheet.getMaxRows(), 2000);
   sheet.getRange(2, idx['Date'] + 1, numRowsFmt - 1, 1).setNumberFormat('@STRING@');
 
   var data = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
   var priceMap = getMasterPriceMap_();
+  var stockCodeMap = hasStockCode ? getMasterStockCodeMap_() : {}; // <-- BARU (fungsi di Report.gs)
   var datePattern = /^TRX-(\d{4})(\d{2})(\d{2})-/;
 
-  var fixedDate = 0, fixedVariance = 0, fixedPrice = 0;
+  var fixedDate = 0, fixedVariance = 0, fixedPrice = 0, fixedStockCode = 0; // <-- tambah fixedStockCode
 
   for (var i = 0; i < data.length; i++) {
     var row = data[i];
 
-    // 1. TANGGAL
     if (parseDateSafe_(row[idx['Date']]) === null) {
       var m = datePattern.exec(String(row[idx['TransactionID']] || ''));
-      if (m) {
-        row[idx['Date']] = m[3] + '/' + m[2] + '/' + m[1]; // dd/MM/yyyy
-        fixedDate++;
-      }
+      if (m) { row[idx['Date']] = m[3] + '/' + m[2] + '/' + m[1]; fixedDate++; }
     }
 
-    // 2. VARIANCE
     var sysQty = toNumber_(row[idx['System Qty']]);
     var phyQty = toNumber_(row[idx['Physical Qty']]);
     var correctVariance = phyQty - sysQty;
-    if (toNumber_(row[idx['Variance']]) !== correctVariance) {
-      row[idx['Variance']] = correctVariance;
-      fixedVariance++;
-    }
+    if (toNumber_(row[idx['Variance']]) !== correctVariance) { row[idx['Variance']] = correctVariance; fixedVariance++; }
 
-    // 3. UNIT PRICE & VARIANCE VALUE - timpa dengan harga Master Data TERBARU
     var currentPrice = priceMap[row[idx['Part Number']] + '|' + row[idx['Bin']]] || 0;
     var correctVarianceValue = correctVariance * currentPrice;
     var storedPrice = toNumber_(row[idx['Unit Price']]);
@@ -422,16 +425,23 @@ function repairStockTakeTransactions() {
       row[idx['Variance Value']] = correctVarianceValue;
       fixedPrice++;
     }
+
+    // 4. STOCK CODE - BARU: isi/perbaiki dari Master Data
+    if (hasStockCode) {
+      var correctStockCode = stockCodeMap[row[idx['Part Number']]] || '';
+      if (correctStockCode && row[idx['Stock Code']] !== correctStockCode) {
+        row[idx['Stock Code']] = correctStockCode;
+        fixedStockCode++;
+      }
+    }
   }
 
-  sheet.getRange(2, 1, data.length, lastCol).setValues(data); // tulis semua sekaligus (1x panggilan, cepat)
+  sheet.getRange(2, 1, data.length, lastCol).setValues(data);
 
   Logger.log(
-    'Repair STOCKTAKE_TRANSACTION selesai! Total baris diperiksa: ' + data.length + '. ' +
-    'Tanggal diperbaiki: ' + fixedDate + ' baris. ' +
-    'Variance dikoreksi ulang: ' + fixedVariance + ' baris. ' +
-    'Unit Price/Variance Value ditimpa dengan harga Master Data terbaru: ' + fixedPrice + ' baris.' +
-    (fixedPrice > 0 ? ' PENTING: kalau Master Data BELUM diupload ulang dengan kode versi terbaru sebelum ini, harga yang dipakai untuk koreksi di atas juga masih bisa salah - upload ulang Master Data dulu, baru jalankan repairStockTakeTransactions() ini SEKALI LAGI.' : ' Semua Unit Price/Variance Value sudah sesuai harga Master Data saat ini, tidak ada yang perlu ditimpa.')
+    'Repair selesai! Diperiksa: ' + data.length + ' baris. Tanggal: ' + fixedDate +
+    '. Variance: ' + fixedVariance + '. Unit Price/Variance Value: ' + fixedPrice +
+    '. Stock Code diisi/diperbaiki: ' + fixedStockCode + ' baris.'
   );
 }
 

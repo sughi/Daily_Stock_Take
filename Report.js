@@ -93,18 +93,6 @@ function getMonthlyReport(monthStr) {
 }
 
 /**
- * Ringkasan qty (Balanced/Short/Over) + PERSENTASE qty, dan ringkasan NILAI (Rupiah,
- * dari "Variance Value" = Variance x Unit Price yang diambil dari Master Data DH17S
- * saat item tsb di-stock-take) + PERSENTASE nilai. Dipakai Dashboard/Daily/Weekly/
- * Monthly Report ("Sheet Summary" nilai inventory).
- *
- * PENTING: persentase qty (berapa % item short/over/balanced dari total item yang
- * dihitung) BEDA maknanya dengan persentase nilai (berapa % dari TOTAL NILAI ABSOLUT
- * selisih yang berasal dari short/over) - keduanya sengaja dihitung terpisah karena
- * bisa sangat berbeda (misal: 1 item mahal short besar bisa mendominasi nilai walau
- * cuma 1 dari 200 item yang dihitung).
- */
-/**
  * Peta harga (Unit Price) semua part dari Master Data saat ini, key = "PartNo|Bin".
  * Dipakai sebagai FALLBACK untuk transaksi lama yang dibuat SEBELUM kolom Unit Price
  * ada/terisi, atau kalau harga di Master Data sudah diupdate setelah transaksi dibuat.
@@ -114,6 +102,18 @@ function getMasterPriceMap_() {
   var map = {};
   rows.forEach(function (r) {
     map[r['Part No'] + '|' + r['Bin Name']] = toNumber_(r['Unit Price']);
+  });
+  return map;
+}
+
+/** Peta Stock Code Master Data saat ini, key = "PartNo|Bin". Fallback kalau baris
+ *  STOCKTAKE_TRANSACTION belum punya Stock Code tersimpan sendiri (transaksi lama,
+ *  dibuat sebelum kolom "Stock Code" ada di STOCKTAKE_TRANSACTION). */
+function getMasterStockCodeMap_() {
+  var rows = readSheetAsObjects_(CONFIG.SHEETS.MASTER_PART);
+  var map = {};
+  rows.forEach(function (r) {
+    if (!map[r['Part No']]) map[r['Part No']] = r['Stock Code'] || '';
   });
   return map;
 }
@@ -204,10 +204,12 @@ function summarizeRows_(rows, label) {
  * timezone Script (Asia/Makassar). Akibatnya untuk dateTo, baris di HARI TERAKHIR yang
  * dipilih (jam 12:00 siang) selalu > dTo (jam 00:00 UTC), jadi baris hari itu malah
  * ikut TERBUANG dari hasil filter. Sekarang dateFrom/dateTo di-parse pakai fungsi yang
- * SAMA (parseDateSafe_, konsisten jam 12:00 siang zona Makassar) supaya perbandingan
- * tanggal apple-to-apple dan hari terakhir yang dipilih tetap ikut tampil.
+ * SAMA (parseDateSafe_), lalu SENGAJA di-set eksplisit ke awal hari (00:00:00) untuk
+ * dateFrom dan akhir hari (23:59:59.999) untuk dateTo - jadi seluruh rentang hari yang
+ * dipilih (termasuk hari pertama & terakhir) pasti ikut tampil, apa pun jam internal yang
+ * dipakai parseDateSafe_/resolveRowDate_ untuk tanggal baris.
  *
- * Baris dengan tanggal kosong/rusak (parseDateSafe_ null) otomatis DIKELUARKAN dari
+ * Baris dengan tanggal kosong/rusak (resolveRowDate_ null) otomatis DIKELUARKAN dari
  * hasil filter tanggal (bukan ikut lolos atau menyebabkan error).
  *
  * Ditambahkan juga: join ke sheet VERIFICATION untuk kolom "Var Verify" (Verified Qty -
@@ -236,11 +238,9 @@ function getDetailReportFilteredRows_(filters) {
   if (filters.partNo) rows = rows.filter(function (r) { return String(r['Part Number']).toLowerCase().indexOf(String(filters.partNo).toLowerCase()) !== -1; });
   if (filters.verificationStatus) rows = rows.filter(function (r) { return r['Verification Status'] === filters.verificationStatus; });
 
-  // --- DI DALAM FUNGSI GET DETAIL REPORT (Report.gs) ---
-
- if (filters.dateFrom) {
+  if (filters.dateFrom) {
     var dFrom = parseDateSafe_(filters.dateFrom);
-    if (dFrom) dFrom.setHours(0, 0, 0, 0); // PERBAIKAN: Set ke 00:00:00
+    if (dFrom) dFrom.setHours(0, 0, 0, 0); // pastikan mulai dari AWAL hari yang dipilih
     rows = rows.filter(function (r) {
       var d = resolveRowDate_(r, 'TransactionID');
       return d !== null && dFrom !== null && d >= dFrom;
@@ -248,7 +248,7 @@ function getDetailReportFilteredRows_(filters) {
   }
   if (filters.dateTo) {
     var dTo = parseDateSafe_(filters.dateTo);
-    if (dTo) dTo.setHours(23, 59, 59, 999); // PERBAIKAN: Set ke 23:59:59
+    if (dTo) dTo.setHours(23, 59, 59, 999); // pastikan sampai AKHIR hari yang dipilih
     rows = rows.filter(function (r) {
       var d = resolveRowDate_(r, 'TransactionID');
       return d !== null && dTo !== null && d <= dTo;
@@ -258,12 +258,15 @@ function getDetailReportFilteredRows_(filters) {
 }
 
 /** Tambahkan Date (format string) + Var Verify + Status Verifikasi (join VERIFICATION by TransactionID),
- *  plus Unit Price/Variance Value final (dengan fallback harga Master Data saat ini - lihat resolveRowVarianceValue_). */
+ *  plus Unit Price/Variance Value final (dengan fallback harga Master Data saat ini - lihat
+ *  resolveRowVarianceValue_), plus Stock Code final (dengan fallback Master Data saat ini
+ *  kalau baris ini belum punya Stock Code tersimpan sendiri - transaksi lama). */
 function attachVerificationInfo_(rows) {
   var verifRows = readSheetAsObjects_(CONFIG.SHEETS.VERIFICATION);
   var verifMap = {};
   verifRows.forEach(function (v) { verifMap[v['TransactionID']] = v; });
   var priceMap = getMasterPriceMap_();
+  var stockCodeMap = getMasterStockCodeMap_();
 
   return rows.map(function (r) {
     var copy = Object.assign({}, r);
@@ -298,14 +301,22 @@ function attachVerificationInfo_(rows) {
       copy['Unit Price'] = priceMap[r['Part Number'] + '|' + r['Bin']] || 0;
     }
     copy['Variance Value'] = finalValue;
+
+    // Stock Code FINAL - pakai yang tersimpan di baris kalau sudah ada (transaksi baru),
+    // fallback ke Master Data kalau belum (transaksi lama sebelum kolom ini ada).
+    if (!copy['Stock Code']) {
+      copy['Stock Code'] = stockCodeMap[r['Part Number'] + '|' + r['Bin']] || '';
+    }
+
     return copy;
   });
 }
 
 /**
  * Detail 1 item untuk modal "Detail Inventory Check" di menu Report > Detail (tombol
- * "view" di kolom Status Verifikasi). Ambil Stock Code dari Master Data (tidak disimpan
- * di STOCKTAKE_TRANSACTION), plus Date/Part Number/Description/Bin/Foto dari transaksi.
+ * "view" di kolom Status Verifikasi). Ambil Stock Code dari Master Data (fallback kalau
+ * transaksinya belum punya Stock Code sendiri), plus Date/Part Number/Description/Bin/
+ * Foto dari transaksi.
  */
 function getDetailReportItemView(transactionId) {
   try {
@@ -316,8 +327,11 @@ function getDetailReportItemView(transactionId) {
     var trxObj = {};
     trx.headers.forEach(function (h, i) { trxObj[h] = trx.rowValues[i]; });
 
-    var masterResp = getPartDetail(trxObj['Part Number'], trxObj['Bin']);
-    var stockCode = (masterResp && masterResp.success) ? masterResp.data['Stock Code'] : '';
+    var stockCode = trxObj['Stock Code'];
+    if (!stockCode) {
+      var masterResp = getPartDetail(trxObj['Part Number'], trxObj['Bin']);
+      stockCode = (masterResp && masterResp.success) ? masterResp.data['Stock Code'] : '';
+    }
 
     return successResponse_({
       date: dateCellToString_(trxObj['Date']),
@@ -348,7 +362,7 @@ function exportReportExcel(reportType, filters) {
       // 1000 baris pertama yang dibatasi untuk tampilan tabel di layar.
       var filteredRows = getDetailReportFilteredRows_(filters);
       filteredRows.reverse();
-      rows = attachVerificationInfo_(filteredRows); // sudah termasuk fallback Unit Price/Variance Value
+      rows = attachVerificationInfo_(filteredRows); // sudah termasuk fallback Unit Price/Variance Value/Stock Code
       // "Status Verifikasi" SENGAJA tidak dimasukkan ke export Excel (diganti "Status After
       // Verify" yang mencerminkan hasil bandingan Qty Verifikasi vs System Qty) - tetap ada
       // di tabel on-screen Report > Detail seperti biasa (tidak berubah).
@@ -361,9 +375,10 @@ function exportReportExcel(reportType, filters) {
       var val = filters && filters.value;
       var matched = allRows.filter(function (r) { return String(r[key]) === String(val); });
 
-      // Terapkan fallback Unit Price/Variance Value yang sama seperti Detail Report, supaya
-      // transaksi lama (sebelum kolom harga ada/terisi) tetap menampilkan nilai di Excel.
+      // Terapkan fallback Unit Price/Variance Value/Stock Code yang sama seperti Detail
+      // Report, supaya transaksi lama (sebelum kolom-kolom ini ada/terisi) tetap lengkap di Excel.
       var priceMap = getMasterPriceMap_();
+      var stockCodeMap = getMasterStockCodeMap_();
       rows = matched.map(function (r) {
         var copy = Object.assign({}, r);
         copy['Date'] = dateCellToString_(r['Date']);
@@ -372,6 +387,9 @@ function exportReportExcel(reportType, filters) {
           copy['Unit Price'] = priceMap[r['Part Number'] + '|' + r['Bin']] || 0;
         }
         copy['Variance Value'] = finalValue;
+        if (!copy['Stock Code']) {
+          copy['Stock Code'] = stockCodeMap[r['Part Number'] + '|' + r['Bin']] || '';
+        }
         return copy;
       });
       headers = STOCKTAKE_HEADERS;

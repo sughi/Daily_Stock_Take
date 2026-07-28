@@ -1,11 +1,8 @@
 /**
- * Verification.gs
- * Logic untuk menu Verification (proses item yang ada variance).
- */
-
-/**
- * Ambil daftar item yang butuh verifikasi (Status = Pending secara default)
- * filters: { status, warehouse, dateFrom, dateTo }
+ * List Verification (halaman depan menu Verification) - join VERIFICATION +
+ * STOCKTAKE_TRANSACTION by TransactionID, plus Stock Code & Bin (tampil langsung di
+ * tabel utama, bukan cuma di modal detail).
+ * filters: { status, warehouse, partNo, dateFrom, dateTo }
  */
 function getVerificationList(filters) {
   try {
@@ -17,24 +14,31 @@ function getVerificationList(filters) {
     var trxMap = {};
     trxRows.forEach(function (t) { trxMap[t['TransactionID']] = t; });
 
+    // Stock Code: pakai yang tersimpan di transaksi kalau ada (baru), fallback ke Master
+    // Data kalau belum (transaksi lama sebelum kolom "Stock Code" ada di STOCKTAKE_TRANSACTION).
+    var stockCodeMap = getMasterStockCodeMap_();
+
     var status = filters.status || 'Pending';
     var result = verifRows
       .filter(function (v) { return status === 'All' ? true : v['Status'] === status; })
       .map(function (v) {
         var trx = trxMap[v['TransactionID']] || {};
         var resolvedDate = resolveRowDate_(trx, 'TransactionID');
+        var stockCode = trx['Stock Code'] || stockCodeMap[v['Part Number'] + '|' + trx['Bin']] || '';
         return {
           transactionId: v['TransactionID'],
           partNo: v['Part Number'],
-          description: trx['Description'] || '',
+          stockCode: stockCode,
+          description: trx['Description'] || trx['Desc'] || '', // Mencegah kosong jika nama header di Sheet adalah 'Desc'
           warehouse: trx['Warehouse'] || '',
+          bin: trx['Bin'] || '',
           date: resolvedDate ? dateCellToString_(resolvedDate) : (dateCellToString_(trx['Date']) || ''),
           systemQty: v['System Qty'],
           physicalQty: v['Physical Qty'],
           variance: v['Variance'],
           status: v['Status'],
           photoUrl: toEmbeddablePhotoUrl_(trx['Photo URL']),
-          _sortDate: resolvedDate // dipakai internal utk filter tanggal, dibuang sebelum dikirim ke client
+          _sortDate: resolvedDate
         };
       });
 
@@ -47,10 +51,12 @@ function getVerificationList(filters) {
     }
     if (filters.dateFrom) {
       var dFrom = parseDateSafe_(filters.dateFrom);
+      if (dFrom) dFrom.setHours(0, 0, 0, 0);
       result = result.filter(function (r) { return r._sortDate !== null && dFrom !== null && r._sortDate >= dFrom; });
     }
     if (filters.dateTo) {
       var dTo = parseDateSafe_(filters.dateTo);
+      if (dTo) dTo.setHours(23, 59, 59, 999);
       result = result.filter(function (r) { return r._sortDate !== null && dTo !== null && r._sortDate <= dTo; });
     }
     result.forEach(function (r) { delete r._sortDate; });
@@ -61,82 +67,46 @@ function getVerificationList(filters) {
   }
 }
 
-/**
- * Ambil detail lengkap 1 item verifikasi + data "MORE" dari master part
- */
 function getVerificationDetail(transactionId) {
   try {
-    var verif = findRowByColumnValue_(CONFIG.SHEETS.VERIFICATION, 'TransactionID', transactionId);
-    var trx = findRowByColumnValue_(CONFIG.SHEETS.STOCKTAKE, 'TransactionID', transactionId);
-    if (!verif || !trx) return errorResponse_('Data transaksi tidak ditemukan.');
+    var verifRows = readSheetAsObjects_(CONFIG.SHEETS.VERIFICATION);
+    var trxRows = readSheetAsObjects_(CONFIG.SHEETS.STOCKTAKE);
+    var masterRows = readSheetAsObjects_(CONFIG.SHEETS.MASTER_PART); // sesuaikan nama sheet master-mu
 
-    var verifObj = {}, trxObj = {};
-    verif.headers.forEach(function (h, i) { verifObj[h] = verif.rowValues[i]; });
-    trx.headers.forEach(function (h, i) { trxObj[h] = trx.rowValues[i]; });
+    var v = verifRows.filter(function (r) { return r['TransactionID'] === transactionId; })[0];
+    var t = trxRows.filter(function (r) { return r['TransactionID'] === transactionId; })[0];
+    if (!v || !t) return errorResponse_('Data verifikasi/transaksi tidak ditemukan');
 
-    var masterResp = getPartDetail(trxObj['Part Number']);
-    var masterDetail = masterResp.success ? masterResp.data : {};
-    trxObj['Photo URL'] = toEmbeddablePhotoUrl_(trxObj['Photo URL']);
+    var m = masterRows.filter(function (r) {
+      return r['Part No'] === t['Part Number'] && r['Bin Name'] === t['Bin'];
+    })[0] || {};
 
-    return successResponse_({
-      verification: verifObj,
-      transaction: trxObj,
-      master: masterDetail
-    });
+    return successResponse_({ verification: v, transaction: t, master: m });
   } catch (e) {
     return errorResponse_(e.message);
   }
 }
 
-/**
- * Simpan hasil verifikasi (qty verifikasi, justification, comment, verified by, status)
- * payload: { transactionId, verifiedQty, justification, comment, verifiedBy }
- */
 function verifyItem(payload) {
   try {
-    if (!payload || !payload.transactionId) return errorResponse_('TransactionID wajib ada.');
-    if (payload.verifiedQty === '' || payload.verifiedQty === null || payload.verifiedQty === undefined) {
-      return errorResponse_('Qty Verifikasi wajib diisi.');
-    }
+    var sheet = SpreadsheetApp.getActive().getSheetByName(CONFIG.SHEETS.VERIFICATION);
+    var data = sheet.getDataRange().getValues();
+    var headers = data[0];
+    var colIdx = {};
+    headers.forEach(function (h, i) { colIdx[h] = i; });
 
-    var found = findRowByColumnValue_(CONFIG.SHEETS.VERIFICATION, 'TransactionID', payload.transactionId);
-    if (!found) return errorResponse_('Data verifikasi tidak ditemukan.');
-
-    var sheet = getSheet_(CONFIG.SHEETS.VERIFICATION);
-    var headers = found.headers;
-    var now = new Date();
-    var verifiedQty = toNumber_(payload.verifiedQty);
-
-    var updates = {
-      'Verified Qty': verifiedQty,
-      'Justification': payload.justification || '',
-      'Comment': payload.comment || '',
-      'Verified By': payload.verifiedBy || '',
-      'Verified Date': formatDate_(now) + ' ' + formatTime_(now),
-      'Status': 'Verified'
-    };
-
-    Object.keys(updates).forEach(function (key) {
-      var colIndex = headers.indexOf(key);
-      if (colIndex !== -1) {
-        sheet.getRange(found.rowIndex, colIndex + 1).setValue(updates[key]);
-      }
-    });
-
-    // Update juga status & Physical Qty final di STOCKTAKE_TRANSACTION
-    // (Verified Qty jadi acuan qty final kalau berbeda dari input awal operator)
-    var trxFound = findRowByColumnValue_(CONFIG.SHEETS.STOCKTAKE, 'TransactionID', payload.transactionId);
-    if (trxFound) {
-      var trxSheet = getSheet_(CONFIG.SHEETS.STOCKTAKE);
-      var statusCol = trxFound.headers.indexOf('Verification Status');
-      if (statusCol !== -1) {
-        trxSheet.getRange(trxFound.rowIndex, statusCol + 1).setValue('Verified');
+    for (var i = 1; i < data.length; i++) {
+      if (data[i][colIdx['TransactionID']] === payload.transactionId) {
+        sheet.getRange(i + 1, colIdx['Verified Qty'] + 1).setValue(payload.verifiedQty);
+        sheet.getRange(i + 1, colIdx['Justification'] + 1).setValue(payload.justification);
+        sheet.getRange(i + 1, colIdx['Comment'] + 1).setValue(payload.comment);
+        sheet.getRange(i + 1, colIdx['Verified By'] + 1).setValue(payload.verifiedBy);
+        sheet.getRange(i + 1, colIdx['Verified Date'] + 1).setValue(new Date());
+        sheet.getRange(i + 1, colIdx['Status'] + 1).setValue('Verified');
+        return successResponse_({ transactionId: payload.transactionId });
       }
     }
-
-    logAudit_(payload.verifiedBy, 'Verification', 'TransactionID: ' + payload.transactionId + ' | Verified Qty: ' + verifiedQty + ' | Justification: ' + payload.justification);
-
-    return successResponse_({ transactionId: payload.transactionId });
+    return errorResponse_('Baris verifikasi tidak ditemukan');
   } catch (e) {
     return errorResponse_(e.message);
   }

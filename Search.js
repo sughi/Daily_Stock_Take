@@ -210,14 +210,21 @@ function getPartDetail(partNo, bin) {
     var sheet = getSheet_(CONFIG.SHEETS.MASTER_PART);
     var lastRow = sheet.getLastRow();
     var lastCol = sheet.getLastColumn();
-    if (lastRow < 2) return errorResponse_('Master Data masih kosong. Silakan upload master terlebih dahulu.');
+    if (lastRow < 2) return errorResponse_('Master Data masih kosong.');
 
     var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+    
     var partColIdx = headers.indexOf('Part No');
+    if (partColIdx === -1) partColIdx = headers.indexOf('Part Number');
+
+    // ✅ PERBAIKAN: Cek berbagai variasi nama kolom Bin
     var binColIdx = headers.indexOf('Bin Name');
+    if (binColIdx === -1) binColIdx = headers.indexOf('Bin');
+    if (binColIdx === -1) binColIdx = headers.indexOf('Primary Bin Location');
+
     if (partColIdx === -1) return errorResponse_('Kolom "Part No" tidak ditemukan di Master Data.');
 
-    // Cari SEMUA baris dengan Part No yang cocok (matchEntireCell = presisi, bukan substring)
+    // Cari baris yang Part No nya cocok
     var searchRange = sheet.getRange(2, partColIdx + 1, lastRow - 1, 1);
     var finder = searchRange.createTextFinder(String(partNo)).matchEntireCell(true).matchCase(false);
     var matches = finder.findAll();
@@ -226,24 +233,26 @@ function getPartDetail(partNo, bin) {
 
     var chosenRow = null;
 
-    // Kalau bin spesifik dikirim, cari kombinasi Part No + Bin Name yang PERSIS sama
-    if (bin && binColIdx !== -1) {
+    // Jika parameter bin dikirim dan kolom bin ditemukan di Sheet
+    if (bin !== undefined && bin !== null && binColIdx !== -1) {
+      var targetBin = String(bin).trim().toLowerCase();
       for (var i = 0; i < matches.length; i++) {
         var rIdx = matches[i].getRow();
         var binVal = sheet.getRange(rIdx, binColIdx + 1).getValue();
-        if (String(binVal).trim().toLowerCase() === String(bin).trim().toLowerCase()) {
+        if (String(binVal).trim().toLowerCase() === targetBin) {
           chosenRow = rIdx;
-          break;
+          break; // Ketemu kombinasi Part + Bin yang cocok!
         }
       }
     }
 
-    // Fallback: kalau bin tidak dikirim atau tidak ketemu kombinasinya, pakai match pertama
+    // Fallback jika bin tidak dikirim atau tidak cocok
     if (!chosenRow) chosenRow = matches[0].getRow();
 
     var rowValues = sheet.getRange(chosenRow, 1, 1, lastCol).getValues()[0];
     var obj = {};
     headers.forEach(function (h, idx) { obj[h] = rowValues[idx]; });
+    
     return successResponse_(obj);
   } catch (e) {
     return errorResponse_('Gagal ambil detail part: ' + e.message);
