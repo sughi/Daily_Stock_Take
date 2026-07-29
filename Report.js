@@ -106,7 +106,7 @@ function getMasterPriceMap_() {
   return map;
 }
 
-/** Peta Stock Code Master Data saat ini, key = "PartNo|Bin". Fallback kalau baris
+/** Peta Stock Code Master Data saat ini, key = "PartNo". Fallback kalau baris
  *  STOCKTAKE_TRANSACTION belum punya Stock Code tersimpan sendiri (transaksi lama,
  *  dibuat sebelum kolom "Stock Code" ada di STOCKTAKE_TRANSACTION). */
 function getMasterStockCodeMap_() {
@@ -260,7 +260,8 @@ function getDetailReportFilteredRows_(filters) {
 /** Tambahkan Date (format string) + Var Verify + Status Verifikasi (join VERIFICATION by TransactionID),
  *  plus Unit Price/Variance Value final (dengan fallback harga Master Data saat ini - lihat
  *  resolveRowVarianceValue_), plus Stock Code final (dengan fallback Master Data saat ini
- *  kalau baris ini belum punya Stock Code tersimpan sendiri - transaksi lama). */
+ *  kalau baris ini belum punya Stock Code tersimpan sendiri - transaksi lama), plus Comment
+ *  hasil verifikasi (KHUSUS dipakai export Excel Detail Report). */
 function attachVerificationInfo_(rows) {
   var verifRows = readSheetAsObjects_(CONFIG.SHEETS.VERIFICATION);
   var verifMap = {};
@@ -294,6 +295,10 @@ function attachVerificationInfo_(rows) {
       copy['Status After Verify'] = 'Over';
     }
 
+    // Comment dari sheet VERIFICATION - KHUSUS dipakai export Excel Detail Report.
+    // Kosong ('') kalau item ini belum pernah diverifikasi sama sekali.
+    copy['Verification Comment'] = verif ? (verif['Comment'] || '') : '';
+
     // Unit Price/Variance Value FINAL yang ditampilkan (pakai fallback harga master saat
     // ini kalau baris ini belum punya harga tersimpan sendiri).
     var finalValue = resolveRowVarianceValue_(r, priceMap);
@@ -305,7 +310,7 @@ function attachVerificationInfo_(rows) {
     // Stock Code FINAL - pakai yang tersimpan di baris kalau sudah ada (transaksi baru),
     // fallback ke Master Data kalau belum (transaksi lama sebelum kolom ini ada).
     if (!copy['Stock Code']) {
-      copy['Stock Code'] = stockCodeMap[r['Part Number'] + '|' + r['Bin']] || '';
+      copy['Stock Code'] = stockCodeMap[r['Part Number']] || '';
     }
 
     return copy;
@@ -362,11 +367,11 @@ function exportReportExcel(reportType, filters) {
       // 1000 baris pertama yang dibatasi untuk tampilan tabel di layar.
       var filteredRows = getDetailReportFilteredRows_(filters);
       filteredRows.reverse();
-      rows = attachVerificationInfo_(filteredRows); // sudah termasuk fallback Unit Price/Variance Value/Stock Code
+      rows = attachVerificationInfo_(filteredRows); // sudah termasuk fallback Unit Price/Variance Value/Stock Code + Comment verifikasi
       // "Status Verifikasi" SENGAJA tidak dimasukkan ke export Excel (diganti "Status After
       // Verify" yang mencerminkan hasil bandingan Qty Verifikasi vs System Qty) - tetap ada
       // di tabel on-screen Report > Detail seperti biasa (tidak berubah).
-      headers = STOCKTAKE_HEADERS.concat(['Var Verify', 'Status After Verify']);
+      headers = STOCKTAKE_HEADERS.concat(['Var Verify', 'Status After Verify', 'Verification Comment']);
       summaryLabel = 'Detail Report (filtered)';
     } else {
       // Untuk daily/weekly/monthly, export raw transaction yang match filter
@@ -388,7 +393,7 @@ function exportReportExcel(reportType, filters) {
         }
         copy['Variance Value'] = finalValue;
         if (!copy['Stock Code']) {
-          copy['Stock Code'] = stockCodeMap[r['Part Number'] + '|' + r['Bin']] || '';
+          copy['Stock Code'] = stockCodeMap[r['Part Number']] || '';
         }
         return copy;
       });
