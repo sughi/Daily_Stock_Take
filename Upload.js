@@ -214,11 +214,15 @@ function isMasterHeader_(headerRow) {
  * Dengan menyimpan sebagai NUMBER asli (bukan teks) sejak awal, Sheets tidak perlu
  * "menebak" formatnya lagi - locale cuma memengaruhi TAMPILAN, bukan nilai tersimpan.
  */
+/**
+ * PERBAIKAN BUG "BIN HILANG SAAT UPLOAD": sebelumnya dedupeKey cuma "PartNo||Bin",
+ * TIDAK menyertakan Warehouse ID. Kalau 1 Part No ada di lebih dari 1 warehouse dan
+ * kebetulan Bin-nya sama (termasuk sama-sama KOSONG - kasus paling sering kejadian),
+ * baris ke-2/dst dianggap "duplikat" dan DIBUANG padahal itu data valid untuk warehouse
+ * lain. Sekarang Warehouse ID ikut jadi bagian key, supaya part yang sama di warehouse
+ * berbeda TIDAK saling menganggap satu sama lain sebagai duplikat.
+ */
 var MASTER_NUMERIC_FIELDS = ['Available', 'Stock On Hand', 'Unit Price', 'ROP', 'Reorder Qty', 'Safety Stock'];
-
-/** Kolom Master Data yang berisi TANGGAL - diformat pendek (dd/MM/yyyy) supaya tidak
- *  tampil sebagai teks Date.toString() yang panjang (contoh: "Tue Jul 09 2024 15:00:00
- *  GMT+0800 (Waktu Indonesia Bagian Tengah)"). */
 var MASTER_DATE_FIELDS = ['Last Receipt', 'Last Issued', 'Activation Date'];
 
 function cleanMasterData_(sourceHeaders, rows) {
@@ -232,6 +236,8 @@ function cleanMasterData_(sourceHeaders, rows) {
 
   rows.forEach(function (row) {
     var partNo = idxMap['Part No'] !== -1 ? cleanString_(row[idxMap['Part No']]) : '';
+    var warehouseId = idxMap['Warehouse ID'] !== -1 ? cleanString_(row[idxMap['Warehouse ID']]) : '';
+
     // Fallback: kalau file tidak punya kolom "Bin Name" terpisah, pakai "Primary Bin Location"
     var binName = '';
     if (idxMap['Bin Name'] !== -1) {
@@ -247,10 +253,13 @@ function cleanMasterData_(sourceHeaders, rows) {
     if (!partNo) blankPartCount++;
     if (!binName) blankBinCount++;
 
-    var dedupeKey = partNo + '||' + binName;
+    // PERBAIKAN: dedupeKey SEKARANG menyertakan Warehouse ID, bukan cuma Part No + Bin.
+    // Part No yang sama di warehouse BERBEDA tidak akan lagi saling dianggap duplikat,
+    // walaupun kebetulan Bin-nya sama (termasuk sama-sama kosong).
+    var dedupeKey = partNo + '||' + warehouseId + '||' + binName;
     if (partNo && seen[dedupeKey]) {
       duplicateCount++;
-      return; // skip duplikat
+      return; // skip duplikat SUNGGUHAN (Part No + Warehouse + Bin semuanya sama persis)
     }
     if (partNo) seen[dedupeKey] = true;
 
